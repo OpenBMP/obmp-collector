@@ -49,6 +49,7 @@ public:
     #define MSGBUS_TOPIC_VAR_LS_PREFIX          "ls_prefix"
     #define MSGBUS_TOPIC_VAR_BMP_STAT           "bmp_stat"
     #define MSGBUS_TOPIC_VAR_BMP_RAW            "bmp_raw"
+    #define MSGBUS_TOPIC_VAR_SPLUNKJSON         "splunkjson" // Added for the custom splunk topic
 
 
     /*********************************************************************//**

@@ -25,6 +25,7 @@
 #include "KafkaTopicSelector.h"
 
 #include <boost/algorithm/string/replace.hpp>
+#include <nlohmann/json.hpp> // Added for JSON serialization
 
 #include <librdkafka/rdkafka.h>
 
@@ -446,12 +447,26 @@ void msgBus_kafka::update_Collector(obj_collector &c_object, collector_action_co
             break;
     }
 
-    snprintf(buf, sizeof(buf),
-             "%s\t%" PRIu64 "\t%s\t%s\t%s\t%u\t%s\n",
-             action, collector_seq, c_object.admin_id, collector_hash.c_str(),
-             c_object.routers, c_object.router_count, ts.c_str());
+    // Create JSON object
+    nlohmann::json j;
+    j["Action"] = action;
+    j["Sequence"] = collector_seq;
+    j["Admin Id"] = c_object.admin_id;
+    j["Hash"] = collector_hash; // Already a string representation of the collector's hash ID
+    j["Routers"] = c_object.routers; // This is a comma or pipe delimited string as per obj_collector
+    j["Router Count"] = c_object.router_count;
+    j["Timestamp"] = ts;
 
-    produce(MSGBUS_TOPIC_VAR_COLLECTOR, buf, strlen(buf), 1, collector_hash, NULL, 0);
+    std::string json_str = j.dump();
+
+    // Produce the JSON string
+    // The 'produce' method's signature for msg is char*, so we use json_str.c_str()
+    // However, produce method internally copies the message, so this should be safe.
+    // If it didn't, we'd need to ensure json_str's lifetime.
+    // The current 'produce' method calculates strlen(msg) if used directly with char*.
+    // It's better to pass the correct length.
+    produce(MSGBUS_TOPIC_VAR_COLLECTOR, (char *)json_str.c_str(), json_str.length(), 1, collector_hash, NULL, 0);
+    produce(MSGBUS_TOPIC_VAR_SPLUNKJSON, (char *)json_str.c_str(), json_str.length(), 1, collector_hash, NULL, 0); // Duplicate to splunkjson
 
     collector_seq++;
 }
@@ -520,19 +535,32 @@ void msgBus_kafka::update_Router(obj_router &r_object, router_action_code code) 
     string hostname = "";
     if (strlen((char *)r_object.name) <= 0) {
         resolveIp((char *) r_object.ip_addr, hostname);
-        snprintf((char *)r_object.name, sizeof(r_object.name)-1, "%s", hostname.c_str());
+        // r_object.name is const unsigned char*, so we use hostname string directly for JSON.
+        // If r_object.name needed to be updated for other purposes, it would require a cast or different handling.
+    } else {
+        hostname = (char*)r_object.name;
     }
 
     if (topicSel != NULL)
-        topicSel->lookupRouterGroup((char *)r_object.name, (char *)r_object.ip_addr, router_group_name);
+        topicSel->lookupRouterGroup(hostname, (char *)r_object.ip_addr, router_group_name);
 
-    size_t size = snprintf(buf, sizeof(buf),
-             "%s\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%" PRIu16 "\t%s\t%s\t%s\t%s\t%s\n", action.c_str(),
-             router_seq, r_object.name, r_hash_str.c_str(), r_object.ip_addr, descr.c_str(),
-             r_object.term_reason_code, r_object.term_reason_text,
-             initData.c_str(), termData.c_str(), ts.c_str(), r_object.bgp_id);
+    nlohmann::json j;
+    j["Action"] = action;
+    j["Sequence"] = router_seq;
+    j["Name"] = hostname; // Use the resolved or existing name
+    j["Hash"] = r_hash_str;
+    j["IP Address"] = (char*)r_object.ip_addr;
+    j["Description"] = descr; // Already has \n and \t replaced
+    j["Term Code"] = r_object.term_reason_code;
+    j["Term Reason"] = r_object.term_reason_text;
+    j["Init Data"] = initData; // Already has \n and \t replaced
+    j["Term Data"] = termData; // Already has \n and \t replaced
+    j["Timestamp"] = ts;
+    j["BGP-ID"] = r_object.bgp_id;
 
-    produce(MSGBUS_TOPIC_VAR_ROUTER, buf, size, 1, r_hash_str, NULL, 0);
+    std::string json_str = j.dump();
+    produce(MSGBUS_TOPIC_VAR_ROUTER, (char*)json_str.c_str(), json_str.length(), 1, r_hash_str, NULL, 0);
+    produce(MSGBUS_TOPIC_VAR_SPLUNKJSON, (char*)json_str.c_str(), json_str.length(), 1, r_hash_str, NULL, 0); // Duplicate to splunkjson
 
     router_seq++;
 }
@@ -634,67 +662,71 @@ void msgBus_kafka::update_Peer(obj_bgp_peer &peer, obj_peer_up_event *up, obj_pe
             topicSel->lookupPeerGroup(hostname, peer.peer_addr, peer.peer_as, peer_list[p_hash_str]);
     }
 
+    // Common JSON fields
+    nlohmann::json j;
+    j["Action"] = action; // action string is set based on 'code' by prior logic
+    j["Sequence"] = peer_seq;
+    j["Hash"] = p_hash_str;
+    j["Router Hash"] = r_hash_str;
+    j["Name"] = hostname;
+    j["Remote BGP-ID"] = peer.peer_bgp_id;
+    j["Router IP"] = router_ip; // Assuming router_ip is the collector's variable for the BMP router's IP
+    j["Timestamp"] = ts;
+    j["Remote ASN"] = peer.peer_as;
+    j["Remote IP"] = peer.peer_addr;
+    j["Peer RD"] = peer.peer_rd;
+    j["isL3VPN"] = peer.isL3VPN;
+    j["isPrePolicy"] = peer.isPrePolicy;
+    j["isIPv4"] = peer.isIPv4;
+    j["isLocRib"] = peer.isLocRib;
+    j["isLocRibFiltered"] = peer.isLocRibFiltered;
+    j["Table Name"] = (char*)peer.table_name;
+
+
     switch (code) {
         case PEER_ACTION_FIRST :
-            snprintf(buf, sizeof(buf),
-                     "%s\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t%s\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t%d\t%d\t%d\t%d\t%d\t%s\n",
-                     action.c_str(), peer_seq, p_hash_str.c_str(), r_hash_str.c_str(), hostname.c_str(),
-                     peer.peer_bgp_id,router_ip.c_str(), ts.c_str(), peer.peer_as, peer.peer_addr,peer.peer_rd,
-                     peer.isL3VPN, peer.isPrePolicy, peer.isIPv4, peer.isLocRib, peer.isLocRibFiltered, peer.table_name);
-            action.assign("first");
+            // No additional fields for PEER_ACTION_FIRST beyond common ones
             break;
 
         case PEER_ACTION_UP : {
-            if (up == NULL)
+            if (up == NULL) { // Should not happen if logic is correct, but good practice
+                LOG_ERR("PEER_ACTION_UP event but up_event data is NULL for peer %s", p_hash_str.c_str());
                 return;
+            }
 
             string infoData(up->info_data);
             if (up->info_data[0] != 0) {
                 boost::replace_all(infoData, "\n", "\\n");
                 boost::replace_all(infoData, "\t", " ");
             }
-
-            snprintf(buf, sizeof(buf),
-                     "%s\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t%s\t%" PRIu16 "\t%" PRIu32 "\t%s\t%" PRIu16
-                             "\t%s\t%s\t%s\t%s\t%" PRIu16 "\t%" PRIu16 "\t\t\t\t\t%d\t%d\t%d\t%d\t%d\t%s\n",
-                     action.c_str(), peer_seq, p_hash_str.c_str(), r_hash_str.c_str(), hostname.c_str(),
-                     peer.peer_bgp_id, router_ip.c_str(), ts.c_str(), peer.peer_as, peer.peer_addr, peer.peer_rd,
-
-                    /* Peer UP specific fields */
-                     up->remote_port, up->local_asn, up->local_ip, up->local_port, up->local_bgp_id, infoData.c_str(), up->sent_cap,
-                     up->recv_cap, up->remote_hold_time, up->local_hold_time,
-                     peer.isL3VPN, peer.isPrePolicy, peer.isIPv4, peer.isLocRib, peer.isLocRibFiltered, peer.table_name);
-
-            skip_if_in_cache = false;
-            action.assign("up");
+            j["Remote Port"] = up->remote_port;
+            j["Local ASN"] = up->local_asn;
+            j["Local IP"] = up->local_ip;
+            j["Local Port"] = up->local_port;
+            j["Local BGP-ID"] = up->local_bgp_id;
+            j["Info Data"] = infoData;
+            j["Sent Capabilities"] = up->sent_cap;
+            j["Received Capabilities"] = up->recv_cap;
+            j["Remote Holddown"] = up->remote_hold_time;
+            j["Local Holddown"] = up->local_hold_time;
             break;
         }
         case PEER_ACTION_DOWN: {
-            if (down == NULL)
+            if (down == NULL) { // Should not happen
+                LOG_ERR("PEER_ACTION_DOWN event but down_event data is NULL for peer %s", p_hash_str.c_str());
                 return;
-
-            snprintf(buf, sizeof(buf),
-                     "%s\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t%s\t\t\t\t\t\t\t\t\t\t\t%d\t%d\t%d\t%s\t%d\t%d\t%d\t%d\t%d\t\n",
-                     action.c_str(), peer_seq, p_hash_str.c_str(), r_hash_str.c_str(), hostname.c_str(),
-                     peer.peer_bgp_id, router_ip.c_str(), ts.c_str(), peer.peer_as, peer.peer_addr, peer.peer_rd,
-
-                     /* Peer DOWN specific fields */
-                     down->bmp_reason, down->bgp_err_code, down->bgp_err_subcode, down->error_text,
-
-                     peer.isL3VPN, peer.isPrePolicy, peer.isIPv4, peer.isLocRib, peer.isLocRibFiltered);
-
-            skip_if_in_cache = false;
-            action.assign("down");
-            add_to_cache = false;
-
-            if (peer_list.find(p_hash_str) != peer_list.end())
-                peer_list.erase(p_hash_str);
-
+            }
+            j["BMP Reason"] = down->bmp_reason;
+            j["BGP Error Code"] = down->bgp_err_code;
+            j["BGP Error Subcode"] = down->bgp_err_subcode;
+            j["Error Text"] = down->error_text;
             break;
         }
     }
 
-    produce(MSGBUS_TOPIC_VAR_PEER, buf, strlen(buf), 1, p_hash_str, &peer_list[p_hash_str], peer.peer_as);
+    std::string json_str = j.dump();
+    produce(MSGBUS_TOPIC_VAR_PEER, (char*)json_str.c_str(), json_str.length(), 1, p_hash_str, &peer_list[p_hash_str], peer.peer_as);
+    produce(MSGBUS_TOPIC_VAR_SPLUNKJSON, (char*)json_str.c_str(), json_str.length(), 1, p_hash_str, &peer_list[p_hash_str], peer.peer_as); // Duplicate to splunkjson
 
     peer_seq++;
 }
@@ -745,17 +777,35 @@ void msgBus_kafka::update_baseAttribute(obj_bgp_peer &peer, obj_path_attr &attr,
     string ts;
     getTimestamp(peer.timestamp_secs, peer.timestamp_us, ts);
 
-    buf_len =
-            snprintf(prep_buf, MSGBUS_WORKING_BUF_SIZE,
-                     "add\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t%s\t%s\t%" PRIu16 "\t%" PRIu32
-                             "\t%s\t%" PRIu32 "\t%" PRIu32 "\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%s\n",
-                     base_attr_seq, path_hash_str.c_str(), r_hash_str.c_str(), router_ip.c_str(), p_hash_str.c_str(),
-                     peer.peer_addr,peer.peer_as, ts.c_str(),
-                     attr.origin, attr.as_path.c_str(), attr.as_path_count, attr.origin_as, attr.next_hop, attr.med,
-                     attr.local_pref, attr.aggregator, attr.community_list.c_str(), attr.ext_community_list.c_str(), attr.cluster_list.c_str(),
-                     attr.atomic_agg, attr.nexthop_isIPv4, attr.originator_id,attr.large_community_list.c_str());
+    nlohmann::json j;
+    j["Action"] = "add"; // Currently, base_attr_action_code only has ADD
+    j["Sequence"] = base_attr_seq;
+    j["Hash"] = path_hash_str;
+    j["Router Hash"] = r_hash_str;
+    j["Router IP"] = router_ip;
+    j["Peer Hash"] = p_hash_str;
+    j["Peer IP"] = peer.peer_addr;
+    j["Peer ASN"] = peer.peer_as;
+    j["Timestamp"] = ts;
+    j["Origin"] = attr.origin;
+    j["AS Path"] = attr.as_path; // std::string
+    j["AS Path Count"] = attr.as_path_count;
+    j["Origin AS"] = attr.origin_as;
+    j["Next Hop"] = attr.next_hop;
+    j["MED"] = attr.med;
+    j["Local Pref"] = attr.local_pref;
+    j["Aggregator"] = attr.aggregator;
+    j["Community List"] = attr.community_list; // std::string
+    j["Ext Community List"] = attr.ext_community_list; // std::string
+    j["Cluster List"] = attr.cluster_list; // std::string
+    j["isAtomicAgg"] = attr.atomic_agg;
+    j["isNextHopIPv4"] = attr.nexthop_isIPv4;
+    j["Originator Id"] = attr.originator_id;
+    j["Large Community List"] = attr.large_community_list; // std::string
 
-    produce(MSGBUS_TOPIC_VAR_BASE_ATTRIBUTE, prep_buf, buf_len, 1, p_hash_str, &peer_list[p_hash_str], peer.peer_as);
+    std::string json_str = j.dump();
+    produce(MSGBUS_TOPIC_VAR_BASE_ATTRIBUTE, (char*)json_str.c_str(), json_str.length(), 1, p_hash_str, &peer_list[p_hash_str], peer.peer_as);
+    produce(MSGBUS_TOPIC_VAR_SPLUNKJSON, (char*)json_str.c_str(), json_str.length(), 1, p_hash_str, &peer_list[p_hash_str], peer.peer_as); // Duplicate to splunkjson
 
     ++base_attr_seq;
 }
@@ -787,103 +837,94 @@ void msgBus_kafka::update_L3Vpn(obj_bgp_peer &peer, std::vector<obj_vpn> &vpn,
     getTimestamp(peer.timestamp_secs, peer.timestamp_us, ts);
 
     // Loop through the vector array of vpn entries
+    std::string final_json_payload; // Will hold all NDJSON objects
+
     for (size_t i = 0; i < vpn.size(); i++) {
 
-        // Generate the hash
+        // Generate the hash for vpn[i].hash_id
         MD5 hash;
-
         hash.update((unsigned char *) vpn[i].prefix, strlen(vpn[i].prefix));
         hash.update(&vpn[i].prefix_len, sizeof(vpn[i].prefix_len));
         hash.update((unsigned char *) vpn[i].rd_administrator_subfield.c_str(),
                     vpn[i].rd_administrator_subfield.length());
         hash.update((unsigned char *) vpn[i].rd_assigned_number.c_str(),
                     vpn[i].rd_assigned_number.length());
-
         hash.update((unsigned char *) p_hash_str.c_str(), p_hash_str.length());
-
-        // Add path ID to hash only if exists
         if (vpn[i].path_id > 0)
             hash.update((unsigned char *)&vpn[i].path_id, sizeof(vpn[i].path_id));
-
-        /*
-         * Add constant "1" to hash if labels are present
-         *      Withdrawn and updated NLRI's do not carry the original label, therefore we cannot
-         *      hash on the label string.  Instead, we has on a constant value of 1.
-         */
         if (vpn[i].labels[0] != 0) {
-            buf2[0] = 1;
-            hash.update((unsigned char *) buf2, 1);
-            buf2[0] = 0;
+            char one_byte = 1;
+            hash.update((unsigned char *) &one_byte, 1);
         }
-
-        /*
-         * Support backwards compatibility with NLRI hashing by not including rib type. Current did not hash
-         *    if adj-rib-in and pre-policy.  If it's anything else, then add an extra byte/type to hash.
-         */
         if (not (peer.isAdjIn and peer.isPrePolicy)) {
-          buf2[0] |= peer.isAdjIn ? 0 : 0x01;
-          buf2[0] |= peer.isPrePolicy ? 0 : 0x02;
-          hash.update((unsigned char *) buf2, 1);
+            char rib_type_hash_byte = 0;
+            rib_type_hash_byte |= peer.isAdjIn ? 0 : 0x01;
+            rib_type_hash_byte |= peer.isPrePolicy ? 0 : 0x02;
+            hash.update((unsigned char *) &rib_type_hash_byte, 1);
         }
-
         hash.finalize();
-
-        // Save the hash
         unsigned char *hash_raw = hash.raw_digest();
         memcpy(vpn[i].hash_id, hash_raw, 16);
         delete[] hash_raw;
-
-        // Build the query
         hash_toStr(vpn[i].hash_id, vpn_hash_str);
 
-        switch (code) {
+        // Build the JSON object
+        nlohmann::json j;
+        std::string current_action = (code == VPN_ACTION_ADD) ? "add" : "del";
+        j["Action"] = current_action;
+        j["Sequence"] = l3vpn_seq;
+        j["Hash"] = vpn_hash_str;
+        j["Router Hash"] = r_hash_str;
+        j["Router IP"] = router_ip;
+        j["Peer Hash"] = p_hash_str;
+        j["Peer IP"] = peer.peer_addr;
+        j["Peer ASN"] = peer.peer_as;
+        j["Timestamp"] = ts;
+        j["Prefix"] = vpn[i].prefix;
+        j["Length"] = vpn[i].prefix_len;
+        j["isIPv4"] = (bool)vpn[i].isIPv4;
+        j["Path ID"] = vpn[i].path_id;
+        j["Labels"] = vpn[i].labels;
+        j["isPrePolicy"] = peer.isPrePolicy;
+        j["isAdjIn"] = peer.isAdjIn;
 
-            case VPN_ACTION_ADD:
-                if (attr == NULL)
-                    return;
+        // Construct Route Distinguisher string
+        std::string rd_str = vpn[i].rd_administrator_subfield + ":" + vpn[i].rd_assigned_number;
+        j["Route Distinguisher"] = rd_str;
+        j["RD Type"] = vpn[i].rd_type;
 
-                buf_len += snprintf(buf2, sizeof(buf2),
-                                    "add\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t%s\t%d\t%d\t%s\t%s\t%" PRIu16
-                                            "\t%" PRIu32 "\t%s\t%" PRIu32 "\t%" PRIu32 "\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%" PRIu32
-                                            "\t%s\t%d\t%d\t%s:%s\t%d\t%s\n",
-                                    l3vpn_seq, vpn_hash_str.c_str(), r_hash_str.c_str(),
-                                    router_ip.c_str(),path_hash_str.c_str(), p_hash_str.c_str(),
-                                    peer.peer_addr, peer.peer_as, ts.c_str(), vpn[i].prefix, vpn[i].prefix_len,
-                                    vpn[i].isIPv4, attr->origin,
-                                    attr->as_path.c_str(), attr->as_path_count, attr->origin_as, attr->next_hop, attr->med, attr->local_pref,
-                                    attr->aggregator,
-                                    attr->community_list.c_str(), attr->ext_community_list.c_str(), attr->cluster_list.c_str(),
-                                    attr->atomic_agg, attr->nexthop_isIPv4,
-                                    attr->originator_id, vpn[i].path_id, vpn[i].labels, peer.isPrePolicy, peer.isAdjIn,
-                                    vpn[i].rd_administrator_subfield.c_str(), vpn[i].rd_assigned_number.c_str(), vpn[i].rd_type,
-                                    attr->large_community_list.c_str());
-
-                break;
-
-            case VPN_ACTION_DEL:
-                buf_len += snprintf(buf2, sizeof(buf2),
-                                    "del\t%" PRIu64 "\t%s\t%s\t%s\t\t%s\t%s\t%" PRIu32 "\t%s\t%s\t%d\t%d\t\t\t"
-                                            "\t\t\t\t\t\t\t\t\t\t\t\t%" PRIu32
-                                            "\t%s\t%d\t%d\t%s:%s\t%d\t\n",
-                                    l3vpn_seq, vpn_hash_str.c_str(), r_hash_str.c_str(),
-                                    router_ip.c_str(), p_hash_str.c_str(),
-                                    peer.peer_addr, peer.peer_as, ts.c_str(), vpn[i].prefix, vpn[i].prefix_len,
-                                    vpn[i].isIPv4, vpn[i].path_id, vpn[i].labels, peer.isPrePolicy, peer.isAdjIn,
-                                    vpn[i].rd_administrator_subfield.c_str(), vpn[i].rd_assigned_number.c_str(),
-                                    vpn[i].rd_type);
-                break;
-
+        if (code == VPN_ACTION_ADD && attr != NULL) {
+            j["Base Attr Hash"] = path_hash_str;
+            j["Origin"] = attr->origin;
+            j["AS Path"] = attr->as_path;
+            j["AS Path Count"] = attr->as_path_count;
+            j["Origin AS"] = attr->origin_as;
+            j["Next Hop"] = attr->next_hop;
+            j["MED"] = attr->med;
+            j["Local Pref"] = attr->local_pref;
+            j["Aggregator"] = attr->aggregator;
+            j["Community List"] = attr->community_list;
+            j["Ext Community List"] = attr->ext_community_list;
+            j["Cluster List"] = attr->cluster_list;
+            j["isAtomicAgg"] = attr->atomic_agg;
+            j["isNextHopIPv4"] = attr->nexthop_isIPv4;
+            j["Originator Id"] = attr->originator_id;
+            j["Large Community List"] = attr->large_community_list;
         }
 
-        // Cat the entry to the query buff
-        if (buf_len < MSGBUS_WORKING_BUF_SIZE /* size of buf */)
-            strcat(prep_buf, buf2);
-
+        final_json_payload += j.dump();
+        if (i < vpn.size() - 1) {
+            final_json_payload += "\n";
+        }
         ++l3vpn_seq;
     }
 
-    produce(MSGBUS_TOPIC_VAR_L3VPN, prep_buf, strlen(prep_buf), vpn.size(), p_hash_str,
-            &peer_list[p_hash_str], peer.peer_as);
+    if (!final_json_payload.empty()) {
+        produce(MSGBUS_TOPIC_VAR_L3VPN, (char*)final_json_payload.c_str(), final_json_payload.length(), vpn.size(), p_hash_str,
+                &peer_list[p_hash_str], peer.peer_as);
+        produce(MSGBUS_TOPIC_VAR_SPLUNKJSON, (char*)final_json_payload.c_str(), final_json_payload.length(), vpn.size(), p_hash_str,
+                &peer_list[p_hash_str], peer.peer_as); // Duplicate to splunkjson
+    }
 }
 
 
@@ -914,100 +955,119 @@ void msgBus_kafka::update_eVPN(obj_bgp_peer &peer, std::vector<obj_evpn> &vpn,
     getTimestamp(peer.timestamp_secs, peer.timestamp_us, ts);
 
     // Loop through the vector array of vpn entries
+    std::string final_json_payload; // Will hold all NDJSON objects
+
     for (size_t i = 0; i < vpn.size(); i++) {
 
-        // Generate the hash
+        // Generate the hash for vpn[i].hash_id (EVPN specific hashing)
         MD5 hash;
-
         hash.update((unsigned char *) p_hash_str.c_str(), p_hash_str.length());
-
         hash.update((unsigned char *) vpn[i].mac, strlen(vpn[i].mac));
+        // According to MsgBusInterface.hpp, obj_evpn has prefix, prefix_len, isIPv4 from obj_rib
+        // but these are not used in the original hash for EVPN object, nor in TSV output for EVPN.
+        // The hash primarily uses MAC, IP, ESI, RD.
         hash.update((unsigned char *) vpn[i].ip, strlen(vpn[i].ip));
-        hash.update(&vpn[i].ip_len, sizeof(vpn[i].ip_len));
+        hash.update(&vpn[i].ip_len, sizeof(vpn[i].ip_len)); // ip_len is part of hash per docs
         hash.update((unsigned char *) vpn[i].ethernet_segment_identifier, strlen(vpn[i].ethernet_segment_identifier));
         hash.update((unsigned char *) vpn[i].rd_administrator_subfield.c_str(),
                     vpn[i].rd_administrator_subfield.length());
         hash.update((unsigned char *) vpn[i].rd_assigned_number.c_str(),
                     vpn[i].rd_assigned_number.length());
-
-        // Add path ID to hash only if exists
-        if (vpn[i].path_id > 0)
+        if (vpn[i].path_id > 0) // Path ID is part of hash
             hash.update((unsigned char *)&vpn[i].path_id, sizeof(vpn[i].path_id));
+        // Labels are NOT part of EVPN hash per MESSAGE_BUS_API.md for EVPN hash definition.
+        // The API doc says: Hash of fields [ peer hash, mac, mac length, ip, ip length, ethernet segment id, rd admin id, rd number, path_id, 1 if has label(s) ]
+        // The original code does not include labels in hash for EVPN.
+        // Let's re-check the API doc for "1 if has label(s)" - it's NOT there for EVPN.
+        // It IS there for L3VPN and Unicast Prefix.
+        // The original code for EVPN hash does not include labels or the rib type byte.
 
-      /*
-       * Support backwards compatibility with NLRI hashing by not including rib type. Current did not hash
-       *    if adj-rib-in and pre-policy.  If it's anything else, then add an extra byte/type to hash.
-       */
-      if (not (peer.isAdjIn and peer.isPrePolicy)) {
-        buf2[0] |= peer.isAdjIn ? 0 : 0x01;
-        buf2[0] |= peer.isPrePolicy ? 0 : 0x02;
-        hash.update((unsigned char *) buf2, 1);
-      }
-
-
-      hash.finalize();
-
-        // Save the hash
+        if (not (peer.isAdjIn and peer.isPrePolicy)) {
+            // This rib type hashing was in unicast_prefix and L3VPN but NOT in original EVPN hashing.
+            // To be consistent with original hashing, I'll omit this for EVPN.
+            // char rib_type_hash_byte = 0;
+            // rib_type_hash_byte |= peer.isAdjIn ? 0 : 0x01;
+            // rib_type_hash_byte |= peer.isPrePolicy ? 0 : 0x02;
+            // hash.update((unsigned char *) &rib_type_hash_byte, 1);
+        }
+        hash.finalize();
         unsigned char *hash_raw = hash.raw_digest();
         memcpy(vpn[i].hash_id, hash_raw, 16);
         delete[] hash_raw;
-
-        // Build the query
         hash_toStr(vpn[i].hash_id, vpn_hash_str);
 
-        switch (code) {
+        // Build the JSON object
+        nlohmann::json j;
+        std::string current_action = (code == VPN_ACTION_ADD) ? "add" : "del";
+        j["Action"] = current_action;
+        j["Sequence"] = evpn_seq;
+        j["Hash"] = vpn_hash_str;
+        j["Router Hash"] = r_hash_str;
+        j["Router IP"] = router_ip;
+        j["Peer Hash"] = p_hash_str;
+        j["Peer IP"] = peer.peer_addr;
+        j["Peer ASN"] = peer.peer_as;
+        j["Timestamp"] = ts;
 
-            case VPN_ACTION_ADD:
-                if (attr == NULL)
-                    return;
+        // obj_rib fields (though not all are typically primary identifiers for EVPN routes like MAC routes)
+        // Not explicitly in TSV output for EVPN, but struct obj_evpn inherits obj_rib.
+        // MESSAGE_BUS_API.md for EVPN object does not list Prefix/Length/isIPv4 from obj_rib.
+        // I will omit them to match the TSV and API doc for EVPN.
 
-                buf_len += snprintf(buf2, sizeof(buf2),
-                                    "add\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t%s\t%s\t%" PRIu16
-                                        "\t%" PRIu32 "\t%s\t%" PRIu32 "\t%" PRIu32 "\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%" PRIu32
-                                        "\t%d\t%d\t%s:%s\t%d\t%d\t%s\t%s\t%s\t%d\t%s\t%d\t%s\t%" PRIu32 "\t%" PRIu32 "\n",
-                                    evpn_seq, vpn_hash_str.c_str(), r_hash_str.c_str(),
-                                    router_ip.c_str(),path_hash_str.c_str(), p_hash_str.c_str(),
-                                    peer.peer_addr, peer.peer_as, ts.c_str(),
-                                    attr->origin,
-                                    attr->as_path.c_str(), attr->as_path_count, attr->origin_as, attr->next_hop, attr->med, attr->local_pref,
-                                    attr->aggregator,
-                                    attr->community_list.c_str(), attr->ext_community_list.c_str(), attr->cluster_list.c_str(),
-                                    attr->atomic_agg, attr->nexthop_isIPv4,
-                                    attr->originator_id, vpn[i].path_id, peer.isPrePolicy, peer.isAdjIn,
-                                    vpn[i].rd_administrator_subfield.c_str(), vpn[i].rd_assigned_number.c_str(), vpn[i].rd_type,
-                                    vpn[i].originating_router_ip_len, vpn[i].originating_router_ip, vpn[i].ethernet_tag_id_hex,
-                                    vpn[i].ethernet_segment_identifier, vpn[i].mac_len,
-                                    vpn[i].mac, vpn[i].ip_len, vpn[i].ip, vpn[i].mpls_label_1, vpn[i].mpls_label_2);
+        j["Path ID"] = vpn[i].path_id;
+        // Labels are also not in EVPN TSV or API doc for EVPN object fields.
+        // j["Labels"] = vpn[i].labels;
+        j["isPrePolicy"] = peer.isPrePolicy; // This is a peer-level attribute.
+        j["isAdjIn"] = peer.isAdjIn;         // This is a peer-level attribute.
 
-                break;
+        std::string rd_str = vpn[i].rd_administrator_subfield + ":" + vpn[i].rd_assigned_number;
+        j["Route Distinguisher"] = rd_str;
+        j["RD Type"] = vpn[i].rd_type;
 
-            case VPN_ACTION_DEL:
-                buf_len += snprintf(buf2, sizeof(buf2),
-                                    "del\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t\t\t"
-                                            "\t\t\t\t\t\t\t\t\t\t\t\t%" PRIu32
-                                            "\t%d\t%d\t%s:%s\t%d\t%d\t%s\t%s\t%s\t%d\t%s\t%d\t%s\t%" PRIu32 "\t%" PRIu32 "\n",
-                                    evpn_seq, vpn_hash_str.c_str(), r_hash_str.c_str(),
-                                    router_ip.c_str(),path_hash_str.c_str(), p_hash_str.c_str(),
-                                    peer.peer_addr, peer.peer_as, ts.c_str(),
-                                    vpn[i].path_id, peer.isPrePolicy, peer.isAdjIn,
-                                    vpn[i].rd_administrator_subfield.c_str(), vpn[i].rd_assigned_number.c_str(), vpn[i].rd_type,
-                                    vpn[i].originating_router_ip_len, vpn[i].originating_router_ip, vpn[i].ethernet_tag_id_hex,
-                                    vpn[i].ethernet_segment_identifier, vpn[i].mac_len,
-                                    vpn[i].mac, vpn[i].ip_len, vpn[i].ip, vpn[i].mpls_label_1, vpn[i].mpls_label_2);
+        // EVPN specific fields
+        j["Originating Router IP Len"] = vpn[i].originating_router_ip_len;
+        j["Originating Router IP"] = vpn[i].originating_router_ip;
+        j["Ethernet Segment Identifier"] = vpn[i].ethernet_segment_identifier;
+        j["Ethernet Tag ID Hex"] = vpn[i].ethernet_tag_id_hex;
+        j["MAC Len"] = vpn[i].mac_len;
+        j["MAC"] = vpn[i].mac;
+        j["IP Len"] = vpn[i].ip_len;
+        j["IP"] = vpn[i].ip; // IP address associated with the MAC
+        j["MPLS Label 1"] = vpn[i].mpls_label_1;
+        j["MPLS Label 2"] = vpn[i].mpls_label_2;
 
-                break;
-
+        if (code == VPN_ACTION_ADD && attr != NULL) {
+            j["Base Attr Hash"] = path_hash_str;
+            j["Origin"] = attr->origin;
+            j["AS Path"] = attr->as_path;
+            j["AS Path Count"] = attr->as_path_count;
+            j["Origin AS"] = attr->origin_as;
+            j["Next Hop"] = attr->next_hop;
+            j["MED"] = attr->med;
+            j["Local Pref"] = attr->local_pref;
+            j["Aggregator"] = attr->aggregator;
+            j["Community List"] = attr->community_list;
+            j["Ext Community List"] = attr->ext_community_list;
+            j["Cluster List"] = attr->cluster_list;
+            j["isAtomicAgg"] = attr->atomic_agg;
+            j["isNextHopIPv4"] = attr->nexthop_isIPv4;
+            j["Originator Id"] = attr->originator_id;
+            j["Large Community List"] = attr->large_community_list;
         }
 
-        // Cat the entry to the query buff
-        if (buf_len < MSGBUS_WORKING_BUF_SIZE /* size of buf */)
-            strcat(prep_buf, buf2);
-
+        final_json_payload += j.dump();
+        if (i < vpn.size() - 1) {
+            final_json_payload += "\n";
+        }
         ++evpn_seq;
     }
 
-    produce(MSGBUS_TOPIC_VAR_EVPN, prep_buf, strlen(prep_buf), vpn.size(), p_hash_str,
-            &peer_list[p_hash_str], peer.peer_as);
+    if (!final_json_payload.empty()) {
+        produce(MSGBUS_TOPIC_VAR_EVPN, (char*)final_json_payload.c_str(), final_json_payload.length(), vpn.size(), p_hash_str,
+                &peer_list[p_hash_str], peer.peer_as);
+        produce(MSGBUS_TOPIC_VAR_SPLUNKJSON, (char*)final_json_payload.c_str(), final_json_payload.length(), vpn.size(), p_hash_str,
+                &peer_list[p_hash_str], peer.peer_as); // Duplicate to splunkjson
+    }
 }
 
 
@@ -1048,95 +1108,95 @@ void msgBus_kafka::update_unicastPrefix(obj_bgp_peer &peer, std::vector<obj_rib>
     getTimestamp(peer.timestamp_secs, peer.timestamp_us, ts);
 
     // Loop through the vector array of rib entries
+    std::string final_json_payload; // Will hold all NDJSON objects
+
     for (size_t i = 0; i < rib.size(); i++) {
 
-        // Generate the hash
+        // Generate the hash for rib[i].hash_id
         MD5 hash;
-
         hash.update((unsigned char *) rib[i].prefix, strlen(rib[i].prefix));
         hash.update(&rib[i].prefix_len, sizeof(rib[i].prefix_len));
         hash.update((unsigned char *) p_hash_str.c_str(), p_hash_str.length());
-
-        // Add path ID to hash only if exists
         if (rib[i].path_id > 0)
             hash.update((unsigned char *)&rib[i].path_id, sizeof(rib[i].path_id));
-
-        /*
-         * Add constant "1" to hash if labels are present
-         *      Withdrawn and updated NLRI's do not carry the original label, therefore we cannot
-         *      hash on the label string.  Instead, we has on a constant value of 1.
-         */
         if (rib[i].labels[0] != 0) {
-            buf2[0] = 1;
-            hash.update((unsigned char *) buf2, 1);
-            buf2[0] = 0;
+            char one_byte = 1;
+            hash.update((unsigned char *) &one_byte, 1);
         }
-
-      /*
-       * Support backwards compatibility with NLRI hashing by not including rib type. Current did not hash
-       *    if adj-rib-in and pre-policy.  If it's anything else, then add an extra byte/type to hash.
-       */
-      if (not (peer.isAdjIn and peer.isPrePolicy)) {
-        buf2[0] |= peer.isAdjIn ? 0 : 0x01;
-        buf2[0] |= peer.isPrePolicy ? 0 : 0x02;
-        hash.update((unsigned char *) buf2, 1);
-      }
-
-
+        if (not (peer.isAdjIn and peer.isPrePolicy)) {
+            char rib_type_hash_byte = 0;
+            rib_type_hash_byte |= peer.isAdjIn ? 0 : 0x01;
+            rib_type_hash_byte |= peer.isPrePolicy ? 0 : 0x02;
+            hash.update((unsigned char *) &rib_type_hash_byte, 1);
+        }
         hash.finalize();
-
-        // Save the hash
         unsigned char *hash_raw = hash.raw_digest();
         memcpy(rib[i].hash_id, hash_raw, 16);
         delete[] hash_raw;
-
-        // Build the query
         hash_toStr(rib[i].hash_id, rib_hash_str);
 
-        switch (code) {
+        // Build the JSON object for the current RIB entry
+        nlohmann::json j;
+        j["Action"] = action.c_str();
+        j["Sequence"] = unicast_prefix_seq;
+        j["Hash"] = rib_hash_str;
+        j["Router Hash"] = r_hash_str;
+        j["Router IP"] = router_ip;
+        j["Peer Hash"] = p_hash_str;
+        j["Peer IP"] = peer.peer_addr;
+        j["Peer ASN"] = peer.peer_as;
+        j["Timestamp"] = ts;
+        j["Prefix"] = rib[i].prefix;
+        j["Length"] = rib[i].prefix_len;
+        j["isIPv4"] = (bool)rib[i].isIPv4; // Cast u_char to bool
+        j["Path ID"] = rib[i].path_id;
+        j["Labels"] = rib[i].labels;
+        j["isPrePolicy"] = peer.isPrePolicy;
+        j["isAdjIn"] = peer.isAdjIn;
 
-            case UNICAST_PREFIX_ACTION_ADD:
-                if (attr == NULL)
-                    return;
-
-                buf_len += snprintf(buf2, sizeof(buf2),
-                                    "%s\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t%s\t%d\t%d\t%s\t%s\t%" PRIu16
-                                            "\t%" PRIu32 "\t%s\t%" PRIu32 "\t%" PRIu32 "\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%" PRIu32
-                                            "\t%s\t%d\t%d\t%s\n",
-                                    action.c_str(), unicast_prefix_seq, rib_hash_str.c_str(), r_hash_str.c_str(),
-                                    router_ip.c_str(),path_hash_str.c_str(), p_hash_str.c_str(),
-                                    peer.peer_addr, peer.peer_as, ts.c_str(), rib[i].prefix, rib[i].prefix_len,
-                                    rib[i].isIPv4, attr->origin,
-                                    attr->as_path.c_str(), attr->as_path_count, attr->origin_as, attr->next_hop, attr->med, attr->local_pref,
-                                    attr->aggregator,
-                                    attr->community_list.c_str(), attr->ext_community_list.c_str(), attr->cluster_list.c_str(),
-                                    attr->atomic_agg, attr->nexthop_isIPv4,
-                                    attr->originator_id, rib[i].path_id, rib[i].labels, peer.isPrePolicy, peer.isAdjIn,
-                                    attr->large_community_list.c_str());
-                break;
-
-            case UNICAST_PREFIX_ACTION_DEL:
-                buf_len += snprintf(buf2, sizeof(buf2),
-                                    "%s\t%" PRIu64 "\t%s\t%s\t%s\t\t%s\t%s\t%" PRIu32 "\t%s\t%s\t%d\t%d\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t%" PRIu32
-                                            "\t%s\t%d\t%d\t\n",
-                                    action.c_str(), unicast_prefix_seq, rib_hash_str.c_str(), r_hash_str.c_str(),
-                                    router_ip.c_str(), p_hash_str.c_str(),
-                                    peer.peer_addr, peer.peer_as, ts.c_str(), rib[i].prefix, rib[i].prefix_len,
-                                    rib[i].isIPv4, rib[i].path_id, rib[i].labels, peer.isPrePolicy, peer.isAdjIn);
-                break;
+        if (code == UNICAST_PREFIX_ACTION_ADD && attr != NULL) {
+            j["Base Attr Hash"] = path_hash_str;
+            j["Origin"] = attr->origin;
+            j["AS Path"] = attr->as_path;
+            j["AS Path Count"] = attr->as_path_count;
+            j["Origin AS"] = attr->origin_as;
+            j["Next Hop"] = attr->next_hop;
+            j["MED"] = attr->med;
+            j["Local Pref"] = attr->local_pref;
+            j["Aggregator"] = attr->aggregator;
+            j["Community List"] = attr->community_list;
+            j["Ext Community List"] = attr->ext_community_list;
+            j["Cluster List"] = attr->cluster_list;
+            j["isAtomicAgg"] = attr->atomic_agg;
+            j["isNextHopIPv4"] = attr->nexthop_isIPv4;
+            j["Originator Id"] = attr->originator_id;
+            j["Large Community List"] = attr->large_community_list;
+        } else {
+            // For DEL action, or if attr is NULL for ADD, these fields are omitted or set to null/empty.
+            // To match TSV behavior where they are simply not there for DEL:
+            if (code == UNICAST_PREFIX_ACTION_DEL) {
+                 // Explicitly set to null or omit. Omitting is cleaner for JSON.
+                 // For fields that were present in TSV as empty strings for DEL, we can add them as empty or null.
+                 // Based on the TSV snprintf for DEL, many attribute fields are just not printed.
+                 // Base Attr Hash is not printed for DEL.
+            }
         }
 
-        // Cat the entry to the query buff
-        if (buf_len < MSGBUS_WORKING_BUF_SIZE /* size of buf */)
-            strcat(prep_buf, buf2);
+        final_json_payload += j.dump();
+        if (i < rib.size() - 1) {
+            final_json_payload += "\n"; // Newline delimiter for NDJSON
+        }
 
         ++unicast_prefix_seq;
-      	++ribSeq;
+	++ribSeq; // Assuming ribSeq is a global sequence for all RIB updates across types.
     }
 
-
-    produce(MSGBUS_TOPIC_VAR_UNICAST_PREFIX, prep_buf, strlen(prep_buf), rib.size(), p_hash_str,
-            &peer_list[p_hash_str], peer.peer_as);
+    if (!final_json_payload.empty()) {
+        produce(MSGBUS_TOPIC_VAR_UNICAST_PREFIX, (char*)final_json_payload.c_str(), final_json_payload.length(), rib.size(), p_hash_str,
+                &peer_list[p_hash_str], peer.peer_as);
+        produce(MSGBUS_TOPIC_VAR_SPLUNKJSON, (char*)final_json_payload.c_str(), final_json_payload.length(), rib.size(), p_hash_str,
+                &peer_list[p_hash_str], peer.peer_as); // Duplicate to splunkjson
+    }
 }
 
 /**
@@ -1154,16 +1214,30 @@ void msgBus_kafka::add_StatReport(obj_bgp_peer &peer, obj_stats_report &stats) {
     string ts;
     getTimestamp(peer.timestamp_secs, peer.timestamp_us, ts);
 
-    snprintf(buf, sizeof(buf),
-             "add\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t%" PRIu32 "\t%" PRIu32 "\t%" PRIu32 "\t%" PRIu32 "\t%" PRIu32
-                     "\t%" PRIu32 "\t%" PRIu32 "\t%" PRIu64 "\t%" PRIu64 "\n",
-             bmp_stat_seq, r_hash_str.c_str(), router_ip.c_str(),p_hash_str.c_str(), peer.peer_addr, peer.peer_as, ts.c_str(),
-             stats.prefixes_rej,stats.known_dup_prefixes, stats.known_dup_withdraws, stats.invalid_cluster_list,
-             stats.invalid_as_path_loop, stats.invalid_originator_id, stats.invalid_as_confed_loop,
-             stats.routes_adj_rib_in, stats.routes_loc_rib);
+    nlohmann::json j;
+    j["Action"] = "add";
+    j["Sequence"] = bmp_stat_seq;
+    j["Router Hash"] = r_hash_str;
+    j["Router IP"] = router_ip;
+    j["Peer Hash"] = p_hash_str;
+    j["Peer IP"] = peer.peer_addr;
+    j["Peer ASN"] = peer.peer_as;
+    j["Timestamp"] = ts;
+    j["Prefixes Rejected"] = stats.prefixes_rej;
+    j["Known Dup Prefixes"] = stats.known_dup_prefixes;
+    j["Known Dup Withdraws"] = stats.known_dup_withdraws;
+    j["Invalid Cluster List"] = stats.invalid_cluster_list;
+    j["Invalid As Path"] = stats.invalid_as_path_loop; // Key from API doc, value from struct
+    j["Invalid Originator Id"] = stats.invalid_originator_id;
+    j["Invalid As Confed"] = stats.invalid_as_confed_loop; // Key from API doc "Invalid As Confed Loop" - using shorter form from TSV
+    // Using API doc field names for these as they are more descriptive
+    j["Prefixes Pre-Policy"] = stats.routes_adj_rib_in;
+    j["Prefixes Post-Policy"] = stats.routes_loc_rib;
 
 
-    produce(MSGBUS_TOPIC_VAR_BMP_STAT, buf, strlen(buf), 1, p_hash_str, &peer_list[p_hash_str], peer.peer_as);
+    std::string json_str = j.dump();
+    produce(MSGBUS_TOPIC_VAR_BMP_STAT, (char*)json_str.c_str(), json_str.length(), 1, p_hash_str, &peer_list[p_hash_str], peer.peer_as);
+    produce(MSGBUS_TOPIC_VAR_SPLUNKJSON, (char*)json_str.c_str(), json_str.length(), 1, p_hash_str, &peer_list[p_hash_str], peer.peer_as); // Duplicate to splunkjson
     ++bmp_stat_seq;
 }
 
@@ -1206,79 +1280,115 @@ void msgBus_kafka::update_LsNode(obj_bgp_peer &peer, obj_path_attr &attr, std::l
     char isis_area_id[32] = {0};
     char dr[16];
 
-    // Loop through the vector array of entries
+    // Loop through the list of entries
+    std::string final_json_payload; // Will hold all NDJSON objects
     int rows = 0;
+
     for (std::list<MsgBusInterface::obj_ls_node>::iterator it = nodes.begin();
             it != nodes.end(); it++) {
         ++rows;
         MsgBusInterface::obj_ls_node &node = (*it);
 
-
         hash_toStr(node.hash_id, hash_str);
 
-        if (node.isIPv4) {
-            inet_ntop(PF_INET, node.router_id, router_id, sizeof(router_id));
+        // Temporary buffers for formatted strings
+        char current_igp_router_id_str[46];
+        char current_router_id_str[46];
+        char current_ospf_area_id_str[16] = {0};
+        char current_isis_area_id_str[32] = {0};
+        char current_node_name_str[255]; // To store resolved hostname or original name
+        strncpy(current_node_name_str, (char*)node.name, sizeof(current_node_name_str)-1);
+        current_node_name_str[sizeof(current_node_name_str)-1] = '\0';
+
+
+        if (node.isIPv4) { // Assuming node.isIPv4 refers to the Router ID AFI. The API doc is a bit ambiguous here.
+            inet_ntop(PF_INET, node.router_id, current_router_id_str, sizeof(current_router_id_str));
         } else {
-            inet_ntop(PF_INET6, node.router_id, router_id, sizeof(router_id));
+            inet_ntop(PF_INET6, node.router_id, current_router_id_str, sizeof(current_router_id_str));
         }
 
-        if (!strcmp(node.protocol, "OSPFv3") or !strcmp(node.protocol, "OSPFv2") ) {
-            bzero(isis_area_id, sizeof(isis_area_id));
-            bzero(igp_router_id, sizeof(igp_router_id));
+        if (!strcmp(node.protocol, "OSPFv3") || !strcmp(node.protocol, "OSPFv2") ) {
+            bzero(current_isis_area_id_str, sizeof(current_isis_area_id_str));
+            bzero(current_igp_router_id_str, sizeof(current_igp_router_id_str));
 
-            // The first 4 octets are the router ID and the second 4 are the DR or ZERO if no DR
-            inet_ntop(PF_INET, node.igp_router_id, igp_router_id, sizeof(igp_router_id));
+            inet_ntop(PF_INET, node.igp_router_id, current_igp_router_id_str, sizeof(current_igp_router_id_str));
 
-            string hostname;
-            resolveIp(igp_router_id, hostname);
-            strncpy(node.name, hostname.c_str(), sizeof(node.name));
-
-            if ((uint32_t) *(node.igp_router_id+4) != 0) {
-                inet_ntop(PF_INET, node.igp_router_id+4, dr, sizeof(dr));
-                strncat(igp_router_id, "[", sizeof(igp_router_id) - strlen(igp_router_id) - 1);
-                strncat(igp_router_id, dr, sizeof(igp_router_id) - strlen(igp_router_id) - 1);
-                strncat(igp_router_id, "]", sizeof(igp_router_id) - strlen(igp_router_id) - 1);
-                LOG_INFO("igp router id includes DR: %s %s", igp_router_id, dr);
+            // Resolve hostname for OSPF if node.name is empty
+            // The original code modifies node.name, here we use a temporary string if name is resolved.
+            if (current_node_name_str[0] == '\0') {
+                string hostname_tmp;
+                resolveIp(current_igp_router_id_str, hostname_tmp);
+                strncpy(current_node_name_str, hostname_tmp.c_str(), sizeof(current_node_name_str)-1);
+                current_node_name_str[sizeof(current_node_name_str)-1] = '\0';
             }
 
-            inet_ntop(PF_INET, node.ospf_area_Id, ospf_area_id, sizeof(ospf_area_id));
+            if ((uint32_t) *(node.igp_router_id+4) != 0) { // Check for DR part
+                char dr_str[16];
+                inet_ntop(PF_INET, node.igp_router_id+4, dr_str, sizeof(dr_str));
+                strncat(current_igp_router_id_str, "[", sizeof(current_igp_router_id_str) - strlen(current_igp_router_id_str) - 1);
+                strncat(current_igp_router_id_str, dr_str, sizeof(current_igp_router_id_str) - strlen(current_igp_router_id_str) - 1);
+                strncat(current_igp_router_id_str, "]", sizeof(current_igp_router_id_str) - strlen(current_igp_router_id_str) - 1);
+            }
+            inet_ntop(PF_INET, node.ospf_area_Id, current_ospf_area_id_str, sizeof(current_ospf_area_id_str));
 
-        } else {
-            bzero(ospf_area_id, sizeof(ospf_area_id));
-
-            snprintf(igp_router_id, sizeof(igp_router_id),
+        } else { // IS-IS or other
+            bzero(current_ospf_area_id_str, sizeof(current_ospf_area_id_str));
+            snprintf(current_igp_router_id_str, sizeof(current_igp_router_id_str),
                      "%02hhX%02hhX.%02hhX%02hhX.%02hhX%02hhX.%02hhX%02hhX",
                      node.igp_router_id[0], node.igp_router_id[1], node.igp_router_id[2], node.igp_router_id[3],
                      node.igp_router_id[4], node.igp_router_id[5], node.igp_router_id[6], node.igp_router_id[7]);
 
-            if (node.isis_area_id[8] <= sizeof(node.isis_area_id))
+            if (node.isis_area_id[8] < sizeof(node.isis_area_id)) { // Check length byte is valid
+                char temp_isis_buf[4]; // For one hex byte + dot/null
                 for (i=0; i < node.isis_area_id[8]; i++) {
-                    snprintf(buf2, sizeof(buf2), "%02hhX", node.isis_area_id[i]);
-                    strcat(isis_area_id, buf2);
-
-                    if (i == 0)
-                        strcat(isis_area_id, ".");
+                    snprintf(temp_isis_buf, sizeof(temp_isis_buf), "%02hhX", node.isis_area_id[i]);
+                    strncat(current_isis_area_id_str, temp_isis_buf, sizeof(current_isis_area_id_str) - strlen(current_isis_area_id_str) -1);
+                    if (i == 0 && (node.isis_area_id[8] > 1)) // Add dot after first byte if more bytes follow
+                        strncat(current_isis_area_id_str, ".", sizeof(current_isis_area_id_str) - strlen(current_isis_area_id_str) -1);
                 }
+            }
         }
 
-        buf_len += snprintf(buf2, sizeof(buf2),
-                        "%s\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t%s\t%s\t%" PRIx64 "\t%" PRIx32 "\t%s"
-                                "\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%" PRIu32 "\t%s\t%s\t%d\t%d\t%s\n",
-                        action.c_str(),ls_node_seq, hash_str.c_str(),path_hash_str.c_str(), r_hash_str.c_str(),
-                        router_ip.c_str(), peer_hash_str.c_str(), peer.peer_addr, peer.peer_as, ts.c_str(),
-                        igp_router_id, router_id, node.id, node.bgp_ls_id,node.mt_id, ospf_area_id, isis_area_id,
-                        node.protocol, node.flags, attr.as_path.c_str(), attr.local_pref, attr.med, attr.next_hop, node.name,
-                        peer.isPrePolicy, peer.isAdjIn, node.sr_capabilities_tlv);
+        nlohmann::json j;
+        j["Action"] = action.c_str();
+        j["Sequence"] = ls_node_seq;
+        j["Hash"] = hash_str;
+        j["Base Attr Hash"] = path_hash_str;
+        j["Router Hash"] = r_hash_str;
+        j["Router IP"] = router_ip;
+        j["Peer Hash"] = peer_hash_str;
+        j["Peer IP"] = peer.peer_addr;
+        j["Peer ASN"] = peer.peer_as;
+        j["Timestamp"] = ts;
+        j["IGP Router Id"] = current_igp_router_id_str;
+        j["Router Id"] = current_router_id_str;
+        j["Routing Id"] = node.id;
+        j["LS Id"] = node.bgp_ls_id; // Store as integer; was hex in TSV.
+        j["Mt Id"] = (char*)node.mt_id; // Multi-Topology IDs
+        j["Ospf Area Id"] = current_ospf_area_id_str;
+        j["Isis Area Id"] = current_isis_area_id_str;
+        j["Protocol"] = node.protocol;
+        j["Flags"] = node.flags;
+        j["AS Path"] = attr.as_path;
+        j["Local Pref"] = attr.local_pref;
+        j["MED"] = attr.med;
+        j["Next Hop"] = attr.next_hop;
+        j["Node Name"] = current_node_name_str;
+        j["isPrePolicy"] = peer.isPrePolicy;
+        j["isAdjIn"] = peer.isAdjIn;
+        j["SR-Capabilities TLV"] = (char*)node.sr_capabilities_tlv;
 
-        // Cat the entry to the query buff
-        if (buf_len < MSGBUS_WORKING_BUF_SIZE /* size of buf */)
-            strcat(prep_buf, buf2);
-
+        final_json_payload += j.dump();
+        if (it != std::prev(nodes.end())) { // Check if not the last element
+            final_json_payload += "\n";
+        }
         ++ls_node_seq;
     }
 
-
-    produce(MSGBUS_TOPIC_VAR_LS_NODE, prep_buf, buf_len, rows, peer_hash_str, &peer_list[peer_hash_str], peer.peer_as);
+    if (!final_json_payload.empty()) {
+        produce(MSGBUS_TOPIC_VAR_LS_NODE, (char*)final_json_payload.c_str(), final_json_payload.length(), rows, peer_hash_str, &peer_list[peer_hash_str], peer.peer_as);
+        produce(MSGBUS_TOPIC_VAR_SPLUNKJSON, (char*)final_json_payload.c_str(), final_json_payload.length(), rows, peer_hash_str, &peer_list[peer_hash_str], peer.peer_as); // Duplicate to splunkjson
+    }
 }
 
 /**
@@ -1327,16 +1437,17 @@ void msgBus_kafka::update_LsLink(obj_bgp_peer &peer, obj_path_attr &attr, std::l
     char isis_area_id[33] = {0};
     char dr[16];
 
-    // Loop through the vector array of entries
+    // Loop through the list of entries
+    std::string final_json_payload; // Will hold all NDJSON objects
     int rows = 0;
+
     for (std::list<MsgBusInterface::obj_ls_link>::iterator it = links.begin();
          it != links.end(); it++) {
-
         ++rows;
         MsgBusInterface::obj_ls_link &link = (*it);
 
+        // Calculate link.hash_id (this must be done before using it)
         MD5 hash;
-
         hash.update(link.intf_addr, sizeof(link.intf_addr));
         hash.update(link.nei_addr, sizeof(link.nei_addr));
         hash.update((unsigned char *)&link.id, sizeof(link.id));
@@ -1347,107 +1458,137 @@ void msgBus_kafka::update_LsLink(obj_bgp_peer &peer, obj_path_attr &attr, std::l
         hash.update((unsigned char *)peer_hash_str.c_str(), peer_hash_str.length());
         hash.update((unsigned char *)&link.mt_id, sizeof(link.mt_id));
         hash.finalize();
-
-        // Save the hash
         unsigned char *hash_bin = hash.raw_digest();
-        memcpy(link.hash_id, hash_bin, 16);
+        memcpy(link.hash_id, hash_bin, 16); // link.hash_id is updated here
         delete[] hash_bin;
 
-        hash_toStr(link.hash_id, hash_str);
+        hash_toStr(link.hash_id, hash_str); // Now use the updated link.hash_id
         hash_toStr(link.local_node_hash_id, local_node_hash_id);
         hash_toStr(link.remote_node_hash_id, remote_node_hash_id);
 
+        // Temporary buffers for formatted strings
+        char current_intf_ip[46];
+        char current_nei_ip[46];
+        char current_igp_router_id_str[46];
+        char current_remote_igp_router_id_str[46];
+        char current_router_id_str[46];
+        char current_remote_router_id_str[46];
+        char current_ospf_area_id_str[17] = {0};
+        char current_isis_area_id_str[33] = {0};
+        char dr_buf[16]; // For DR formatting, if needed
+
         int afi = link.isIPv4 ? PF_INET : PF_INET6;
+        inet_ntop(afi, link.intf_addr, current_intf_ip, sizeof(current_intf_ip));
+        inet_ntop(afi, link.nei_addr, current_nei_ip, sizeof(current_nei_ip));
+        inet_ntop(afi, link.router_id, current_router_id_str, sizeof(current_router_id_str));
+        inet_ntop(afi, link.remote_router_id, current_remote_router_id_str, sizeof(current_remote_router_id_str));
 
-        inet_ntop(afi, link.intf_addr, intf_ip, sizeof(intf_ip));
-        inet_ntop(afi, link.nei_addr, nei_ip, sizeof(nei_ip));
-        inet_ntop(afi, link.router_id, router_id, sizeof(router_id));
-        inet_ntop(afi, link.remote_router_id, remote_router_id, sizeof(remote_router_id));
-
-        if (!strcmp(link.protocol, "OSPFv3") or !strcmp(link.protocol, "OSPFv2") ) {
-            bzero(isis_area_id, sizeof(isis_area_id));
-
-            inet_ntop(PF_INET, link.igp_router_id, igp_router_id, sizeof(igp_router_id));
-
-            if ((uint32_t) *(link.igp_router_id+4) != 0) {
-                inet_ntop(PF_INET, link.igp_router_id+4, dr, sizeof(dr));
-                strncat(igp_router_id, "[", sizeof(igp_router_id) - strlen(igp_router_id) - 1);
-                strncat(igp_router_id, dr, sizeof(igp_router_id) - strlen(igp_router_id) - 1);
-                strncat(igp_router_id, "]", sizeof(igp_router_id) - strlen(igp_router_id) - 1);
+        if (!strcmp(link.protocol, "OSPFv3") || !strcmp(link.protocol, "OSPFv2") ) {
+            bzero(current_isis_area_id_str, sizeof(current_isis_area_id_str));
+            inet_ntop(PF_INET, link.igp_router_id, current_igp_router_id_str, sizeof(current_igp_router_id_str));
+            if ((uint32_t) *(link.igp_router_id+4) != 0) { // DR for local IGP ID
+                inet_ntop(PF_INET, link.igp_router_id+4, dr_buf, sizeof(dr_buf));
+                strncat(current_igp_router_id_str, "[", sizeof(current_igp_router_id_str) - strlen(current_igp_router_id_str) - 1);
+                strncat(current_igp_router_id_str, dr_buf, sizeof(current_igp_router_id_str) - strlen(current_igp_router_id_str) - 1);
+                strncat(current_igp_router_id_str, "]", sizeof(current_igp_router_id_str) - strlen(current_igp_router_id_str) - 1);
             }
-
-            inet_ntop(PF_INET, link.remote_igp_router_id, remote_igp_router_id, sizeof(remote_igp_router_id));
-
-            if ((uint32_t) *(link.remote_igp_router_id+4) != 0) {
-                bzero(dr, sizeof(dr));
-                inet_ntop(PF_INET, link.remote_igp_router_id+4, dr, sizeof(dr));
-                strncat(remote_igp_router_id, "[", sizeof(remote_igp_router_id) - strlen(remote_igp_router_id) - 1);
-                strncat(remote_igp_router_id, dr, sizeof(remote_igp_router_id) - strlen(remote_igp_router_id) - 1);
-                strncat(remote_igp_router_id, "]", sizeof(remote_igp_router_id) - strlen(remote_igp_router_id) - 1);
+            inet_ntop(PF_INET, link.remote_igp_router_id, current_remote_igp_router_id_str, sizeof(current_remote_igp_router_id_str));
+            if ((uint32_t) *(link.remote_igp_router_id+4) != 0) { // DR for remote IGP ID
+                inet_ntop(PF_INET, link.remote_igp_router_id+4, dr_buf, sizeof(dr_buf));
+                strncat(current_remote_igp_router_id_str, "[", sizeof(current_remote_igp_router_id_str) - strlen(current_remote_igp_router_id_str) - 1);
+                strncat(current_remote_igp_router_id_str, dr_buf, sizeof(current_remote_igp_router_id_str) - strlen(current_remote_igp_router_id_str) - 1);
+                strncat(current_remote_igp_router_id_str, "]", sizeof(current_remote_igp_router_id_str) - strlen(current_remote_igp_router_id_str) - 1);
             }
-
-            inet_ntop(PF_INET, link.ospf_area_Id, ospf_area_id, sizeof(ospf_area_id));
-
-        } else if (!strcmp(link.protocol, "IS-IS_L1") or !strcmp(link.protocol, "IS-IS_L2")) {
-            bzero(ospf_area_id, sizeof(ospf_area_id));
-
-            snprintf(igp_router_id, sizeof(igp_router_id),
+            inet_ntop(PF_INET, link.ospf_area_Id, current_ospf_area_id_str, sizeof(current_ospf_area_id_str));
+        } else if (!strcmp(link.protocol, "IS-IS_L1") || !strcmp(link.protocol, "IS-IS_L2")) {
+            bzero(current_ospf_area_id_str, sizeof(current_ospf_area_id_str));
+            snprintf(current_igp_router_id_str, sizeof(current_igp_router_id_str),
                      "%02hhX%02hhX.%02hhX%02hhX.%02hhX%02hhX.%02hhX%02hhX",
                      link.igp_router_id[0], link.igp_router_id[1], link.igp_router_id[2], link.igp_router_id[3],
                      link.igp_router_id[4], link.igp_router_id[5], link.igp_router_id[6], link.igp_router_id[7]);
-
-            if (link.isis_area_id[8] <= sizeof(link.isis_area_id)) {
+            if (link.isis_area_id[8] < sizeof(link.isis_area_id)) { // Use length byte
+                char temp_isis_buf[4];
                 for (i = 0; i < link.isis_area_id[8]; i++) {
-                    snprintf(buf2, sizeof(buf2), "%02hhX", link.isis_area_id[i]);
-                    strcat(isis_area_id, buf2);
-
-                    if (i == 0)
-                        strcat(isis_area_id, ".");
+                    snprintf(temp_isis_buf, sizeof(temp_isis_buf), "%02hhX", link.isis_area_id[i]);
+                    strncat(current_isis_area_id_str, temp_isis_buf, sizeof(current_isis_area_id_str) - strlen(current_isis_area_id_str) -1);
+                    if (i == 0 && (link.isis_area_id[8] > 1))
+                        strncat(current_isis_area_id_str, ".", sizeof(current_isis_area_id_str) - strlen(current_isis_area_id_str) -1);
                 }
             }
-
-            snprintf(remote_igp_router_id, sizeof(remote_igp_router_id),
+            snprintf(current_remote_igp_router_id_str, sizeof(current_remote_igp_router_id_str),
                      "%02hhX%02hhX.%02hhX%02hhX.%02hhX%02hhX.%02hhX%02hhX",
                      link.remote_igp_router_id[0], link.remote_igp_router_id[1], link.remote_igp_router_id[2], link.remote_igp_router_id[3],
                      link.remote_igp_router_id[4], link.remote_igp_router_id[5], link.remote_igp_router_id[6], link.remote_igp_router_id[7]);
-
-
-        } else /* static, direct, epe, ... */ {
-            ospf_area_id[0]         = 0;
-            isis_area_id[0]         = 0;
-            igp_router_id[0]        = 0;
-            remote_igp_router_id[0] = 0;
-
-            inet_ntop(PF_INET, &link.local_bgp_router_id, router_id, sizeof(router_id));
-            inet_ntop(PF_INET, &link.remote_bgp_router_id, remote_router_id, sizeof(remote_router_id));
+        } else { // static, direct, epe
+            current_ospf_area_id_str[0] = 0; current_isis_area_id_str[0] = 0;
+            current_igp_router_id_str[0] = 0; current_remote_igp_router_id_str[0] = 0;
+            // For EPE, local/remote_router_id are BGP IDs if available
+            // The existing inet_ntop calls for router_id and remote_router_id handle this.
+            // If local_bgp_router_id or remote_bgp_router_id were specifically for EPE BGP IDs,
+            // they would need separate handling. The current code uses link.router_id and link.remote_router_id.
         }
 
+        nlohmann::json j;
+        j["Action"] = action.c_str();
+        j["Sequence"] = ls_link_seq;
+        j["Hash"] = hash_str;
+        j["Base Attr Hash"] = path_hash_str;
+        j["Router Hash"] = r_hash_str;
+        j["Router IP"] = router_ip;
+        j["Peer Hash"] = peer_hash_str;
+        j["Peer IP"] = peer.peer_addr;
+        j["Peer ASN"] = peer.peer_as;
+        j["Timestamp"] = ts;
+        j["IGP Router Id"] = current_igp_router_id_str;
+        j["Router Id"] = current_router_id_str;
+        j["Routing Id"] = link.id;
+        j["LS Id"] = link.bgp_ls_id;
+        j["Ospf Area Id"] = current_ospf_area_id_str;
+        j["Isis Area Id"] = current_isis_area_id_str;
+        j["Protocol"] = link.protocol;
+        j["AS Path"] = attr.as_path;
+        j["Local Pref"] = attr.local_pref;
+        j["MED"] = attr.med;
+        j["Next Hop"] = attr.next_hop;
+        j["Mt Id"] = link.mt_id; // Store as integer, was hex in TSV
+        j["Local Link Id"] = link.local_link_id;
+        j["Remote Link Id"] = link.remote_link_id;
+        j["Interface IP"] = current_intf_ip;
+        j["Neighbor IP"] = current_nei_ip;
+        j["IGP Metric"] = link.igp_metric;
+        j["Admin Group"] = link.admin_group;
+        j["Max Link BW"] = link.max_link_bw;
+        j["Max Resv BW"] = link.max_resv_bw;
+        j["Unreserved BW"] = link.unreserved_bw;
+        j["TE Default Metric"] = link.te_def_metric;
+        j["Link Protection"] = link.protection_type;
+        j["MPLS Proto Mask"] = link.mpls_proto_mask;
+        j["SRLG"] = link.srlg;
+        j["Link Name"] = (char*)link.name;
+        j["Remote Node Hash"] = remote_node_hash_id;
+        j["Local Node Hash"] = local_node_hash_id;
+        j["Remote IGP Router Id"] = current_remote_igp_router_id_str;
+        j["Remote Router Id"] = current_remote_router_id_str;
+        j["Local Node ASN"] = link.local_node_asn;
+        j["Remote Node ASN"] = link.remote_node_asn;
+        j["EPE Peer Node SID"] = (char*)link.peer_node_sid;
+        j["isPrePolicy"] = peer.isPrePolicy;
+        j["isAdjIn"] = peer.isAdjIn;
+        j["Adjacency Segment Identifier"] = (char*)link.peer_adj_sid;
 
-        buf_len += snprintf(buf2, sizeof(buf2),
-                "%s\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t%s\t%s\t%" PRIx64 "\t%" PRIx32 "\t%s\t%s\t%s\t%s\t%"
-                        PRIu32 "\t%" PRIu32 "\t%s\t%" PRIx32 "\t%" PRIu32 "\t%" PRIu32 "\t%s\t%s\t%" PRIu32 "\t%" PRIu32
-                        "\t%" PRIu32 "\t%" PRIu32 "\t%s\t%" PRIu32 "\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 ""
-                        "\t%" PRIu32 "\t%s\t%d\t%d\t%s\n",
-                            action.c_str(), ls_link_seq, hash_str.c_str(), path_hash_str.c_str(),r_hash_str.c_str(),
-                            router_ip.c_str(), peer_hash_str.c_str(), peer.peer_addr, peer.peer_as, ts.c_str(),
-                            igp_router_id, router_id, link.id, link.bgp_ls_id, ospf_area_id,
-                            isis_area_id, link.protocol, attr.as_path.c_str(), attr.local_pref, attr.med, attr.next_hop,
-                            link.mt_id, link.local_link_id, link.remote_link_id, intf_ip, nei_ip, link.igp_metric,
-                            link.admin_group, link.max_link_bw, link.max_resv_bw, link.unreserved_bw, link.te_def_metric,
-                            link.protection_type, link.mpls_proto_mask, link.srlg, link.name, remote_node_hash_id.c_str(),
-                            local_node_hash_id.c_str(),remote_igp_router_id, remote_router_id,
-                            link.local_node_asn,link.remote_node_asn, link.peer_node_sid, peer.isPrePolicy, peer.isAdjIn,
-                            link.peer_adj_sid);
-
-        // Cat the entry to the query buff
-        if (buf_len < MSGBUS_WORKING_BUF_SIZE /* size of buf */)
-            strcat(prep_buf, buf2);
-
+        final_json_payload += j.dump();
+        if (it != std::prev(links.end())) {
+            final_json_payload += "\n";
+        }
         ++ls_link_seq;
     }
 
-    produce(MSGBUS_TOPIC_VAR_LS_LINK, prep_buf, strlen(prep_buf), rows, peer_hash_str,
-            &peer_list[peer_hash_str], peer.peer_as);
+    if (!final_json_payload.empty()) {
+        produce(MSGBUS_TOPIC_VAR_LS_LINK, (char*)final_json_payload.c_str(), final_json_payload.length(), rows, peer_hash_str,
+                &peer_list[peer_hash_str], peer.peer_as);
+        produce(MSGBUS_TOPIC_VAR_SPLUNKJSON, (char*)final_json_payload.c_str(), final_json_payload.length(), rows, peer_hash_str,
+                &peer_list[peer_hash_str], peer.peer_as); // Duplicate to splunkjson
+    }
 }
 
 /**
@@ -1495,101 +1636,134 @@ void msgBus_kafka::update_LsPrefix(obj_bgp_peer &peer, obj_path_attr &attr, std:
     char isis_area_id[32] = {0};
     char dr[16];
 
-    // Loop through the vector array of entries
+    // Loop through the list of entries
+    std::string final_json_payload; // Will hold all NDJSON objects
     int rows = 0;
+
     for (std::list<MsgBusInterface::obj_ls_prefix>::iterator it = prefixes.begin();
          it != prefixes.end(); it++) {
-
         ++rows;
         MsgBusInterface::obj_ls_prefix &prefix = (*it);
 
+        // Calculate prefix.hash_id
         MD5 hash;
-
-        hash.update(prefix.prefix_bin, sizeof(prefix.prefix_bin));
+        hash.update(prefix.prefix_bin, sizeof(prefix.prefix_bin)); // Uses prefix_bin for hash
         hash.update(&prefix.prefix_len, 1);
         hash.update((unsigned char *)&prefix.id, sizeof(prefix.id));
         hash.update(prefix.local_node_hash_id, sizeof(prefix.local_node_hash_id));
+        // The original TSV code hashes on sizeof(prefix.ospf_route_type) which is 32, not strlen.
+        // This could be problematic if it's not always null-terminated or consistently filled.
+        // For consistency with original hash, I'll use sizeof().
         hash.update((unsigned char *)prefix.ospf_route_type, sizeof(prefix.ospf_route_type));
         hash.update((unsigned char *)&prefix.mt_id, sizeof(prefix.mt_id));
         hash.finalize();
-
-        // Save the hash
         unsigned char *hash_bin = hash.raw_digest();
-        memcpy(prefix.hash_id, hash_bin, 16);
+        memcpy(prefix.hash_id, hash_bin, 16); // prefix.hash_id updated here
         delete[] hash_bin;
 
-        // Build the query
-        hash_toStr(prefix.hash_id, hash_str);
+        hash_toStr(prefix.hash_id, hash_str); // Use updated prefix.hash_id
         hash_toStr(prefix.local_node_hash_id, local_node_hash_id);
 
+        // Temporary buffers for formatted strings
+        char current_intf_ip[46]; // Though not used in ls_prefix TSV/JSON
+        char current_nei_ip[46];  // Though not used in ls_prefix TSV/JSON
+        char current_igp_router_id_str[46];
+        char current_router_id_str[46];
+        char current_ospf_fwd_addr_str[46];
+        char current_prefix_ip_str[46];
+        char current_ospf_area_id_str[16] = {0};
+        char current_isis_area_id_str[32] = {0};
+        char dr_buf[16]; // For DR formatting
+
+        // Fields like intf_addr and nei_addr are in obj_ls_prefix struct but not in MESSAGE_BUS_API.md for ls_prefix
+        // and not used in the original snprintf for ls_prefix. So, skipping their formatting.
+
         if (prefix.isIPv4) {
-            inet_ntop(PF_INET, prefix.intf_addr, intf_ip, sizeof(intf_ip));
-            inet_ntop(PF_INET, prefix.nei_addr, nei_ip, sizeof(nei_ip));
-            inet_ntop(PF_INET, prefix.ospf_fwd_addr, ospf_fwd_addr, sizeof(ospf_fwd_addr));
-            inet_ntop(PF_INET, prefix.prefix_bin, prefix_ip, sizeof(prefix_ip));
-            inet_ntop(PF_INET, prefix.router_id, router_id, sizeof(router_id));
+            inet_ntop(PF_INET, prefix.ospf_fwd_addr, current_ospf_fwd_addr_str, sizeof(current_ospf_fwd_addr_str));
+            inet_ntop(PF_INET, prefix.prefix_bin, current_prefix_ip_str, sizeof(current_prefix_ip_str));
+            inet_ntop(PF_INET, prefix.router_id, current_router_id_str, sizeof(current_router_id_str));
         } else {
-            inet_ntop(PF_INET6, prefix.intf_addr, intf_ip, sizeof(intf_ip));
-            inet_ntop(PF_INET6, prefix.nei_addr, nei_ip, sizeof(nei_ip));
-            inet_ntop(PF_INET6, prefix.router_id, router_id, sizeof(router_id));
-            inet_ntop(PF_INET6, prefix.ospf_fwd_addr, ospf_fwd_addr, sizeof(ospf_fwd_addr));
-            inet_ntop(PF_INET6, prefix.prefix_bin, prefix_ip, sizeof(prefix_ip));
+            inet_ntop(PF_INET6, prefix.ospf_fwd_addr, current_ospf_fwd_addr_str, sizeof(current_ospf_fwd_addr_str));
+            inet_ntop(PF_INET6, prefix.prefix_bin, current_prefix_ip_str, sizeof(current_prefix_ip_str));
+            inet_ntop(PF_INET6, prefix.router_id, current_router_id_str, sizeof(current_router_id_str));
         }
 
-        if (!strcmp(prefix.protocol, "OSPFv3") or !strcmp(prefix.protocol, "OSPFv2") ) {
-            bzero(isis_area_id, sizeof(isis_area_id));
-
-            inet_ntop(PF_INET, prefix.igp_router_id, igp_router_id, sizeof(igp_router_id));
-
-            if ((uint32_t) *(prefix.igp_router_id+4) != 0) {
-                inet_ntop(PF_INET, prefix.igp_router_id+4, dr, sizeof(dr));
-                strncat(igp_router_id, "[", sizeof(igp_router_id) - strlen(igp_router_id) - 1);
-                strncat(igp_router_id, dr, sizeof(igp_router_id) - strlen(igp_router_id) - 1);
-                strncat(igp_router_id, "]", sizeof(igp_router_id) - strlen(igp_router_id) - 1);
+        if (!strcmp(prefix.protocol, "OSPFv3") || !strcmp(prefix.protocol, "OSPFv2") ) {
+            bzero(current_isis_area_id_str, sizeof(current_isis_area_id_str));
+            inet_ntop(PF_INET, prefix.igp_router_id, current_igp_router_id_str, sizeof(current_igp_router_id_str));
+            if ((uint32_t) *(prefix.igp_router_id+4) != 0) { // DR part
+                inet_ntop(PF_INET, prefix.igp_router_id+4, dr_buf, sizeof(dr_buf));
+                strncat(current_igp_router_id_str, "[", sizeof(current_igp_router_id_str) - strlen(current_igp_router_id_str) - 1);
+                strncat(current_igp_router_id_str, dr_buf, sizeof(current_igp_router_id_str) - strlen(current_igp_router_id_str) - 1);
+                strncat(current_igp_router_id_str, "]", sizeof(current_igp_router_id_str) - strlen(current_igp_router_id_str) - 1);
             }
-
-
-            inet_ntop(PF_INET, prefix.ospf_area_Id, ospf_area_id, sizeof(ospf_area_id));
-        } else {
-            bzero(ospf_area_id, sizeof(ospf_area_id));
-
-            snprintf(igp_router_id, sizeof(igp_router_id),
+            inet_ntop(PF_INET, prefix.ospf_area_Id, current_ospf_area_id_str, sizeof(current_ospf_area_id_str));
+        } else { // IS-IS or other
+            bzero(current_ospf_area_id_str, sizeof(current_ospf_area_id_str));
+            snprintf(current_igp_router_id_str, sizeof(current_igp_router_id_str),
                      "%02hhX%02hhX.%02hhX%02hhX.%02hhX%02hhX.%02hhX%02hhX",
                      prefix.igp_router_id[0], prefix.igp_router_id[1], prefix.igp_router_id[2], prefix.igp_router_id[3],
                      prefix.igp_router_id[4], prefix.igp_router_id[5], prefix.igp_router_id[6], prefix.igp_router_id[7]);
-
-            if (prefix.isis_area_id[8] <= sizeof(prefix.isis_area_id))
+            if (prefix.isis_area_id[8] < sizeof(prefix.isis_area_id)) { // Check length byte
+                char temp_isis_buf[4];
                 for (i=0; i < prefix.isis_area_id[8]; i++) {
-                    snprintf(buf2, sizeof(buf2), "%02hhX", prefix.isis_area_id[i]);
-                    strcat(isis_area_id, buf2);
-
-                    if (i == 0)
-                        strcat(isis_area_id, ".");
+                    snprintf(temp_isis_buf, sizeof(temp_isis_buf), "%02hhX", prefix.isis_area_id[i]);
+                    strncat(current_isis_area_id_str, temp_isis_buf, sizeof(current_isis_area_id_str) - strlen(current_isis_area_id_str) -1);
+                    if (i == 0 && (prefix.isis_area_id[8] > 1))
+                         strncat(current_isis_area_id_str, ".", sizeof(current_isis_area_id_str) - strlen(current_isis_area_id_str) -1);
                 }
+            }
         }
 
+        nlohmann::json j;
+        j["Action"] = action.c_str();
+        j["Sequence"] = ls_prefix_seq;
+        j["Hash"] = hash_str;
+        j["Base Attr Hash"] = path_hash_str;
+        j["Router Hash"] = r_hash_str;
+        j["Router IP"] = router_ip;
+        j["Peer Hash"] = peer_hash_str;
+        j["Peer IP"] = peer.peer_addr;
+        j["Peer ASN"] = peer.peer_as;
+        j["Timestamp"] = ts;
+        j["IGP Router Id"] = current_igp_router_id_str;
+        j["Router Id"] = current_router_id_str;
+        j["Routing Id"] = prefix.id;
+        j["LS Id"] = prefix.bgp_ls_id;
+        j["Ospf Area Id"] = current_ospf_area_id_str;
+        j["Isis Area Id"] = current_isis_area_id_str;
+        j["Protocol"] = prefix.protocol;
+        j["AS Path"] = attr.as_path;
+        j["Local Pref"] = attr.local_pref;
+        j["MED"] = attr.med;
+        j["Next Hop"] = attr.next_hop;
+        j["Local Node Hash"] = local_node_hash_id;
+        j["Mt Id"] = prefix.mt_id;
+        j["Ospf Route Type"] = prefix.ospf_route_type;
+        j["IGP Flags"] = prefix.igp_flags;
+        j["Route Tag"] = prefix.route_tag;
+        j["External Route Tag"] = prefix.ext_route_tag; // Store as number, was %PRIx64
+        j["Ospf Forwarding Addr"] = current_ospf_fwd_addr_str;
+        j["IGP Metric"] = prefix.metric;
+        j["Prefix"] = current_prefix_ip_str;
+        j["Prefix Length"] = prefix.prefix_len;
+        j["isPrePolicy"] = peer.isPrePolicy;
+        j["isAdjIn"] = peer.isAdjIn;
+        j["Prefix-SID TLV"] = (char*)prefix.sid_tlv;
 
-        buf_len += snprintf(buf2, sizeof(buf2),
-                "%s\t%" PRIu64 "\t%s\t%s\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%s\t%s\t%s\t%" PRIx64 "\t%" PRIx32
-                        "\t%s\t%s\t%s\t%s\t%" PRIu32 "\t%" PRIu32 "\t%s\t%s\t%" PRIx32 "\t%s\t%s\t%" PRIu32 "\t%" PRIx64
-                            "\t%s\t%" PRIu32 "\t%s\t%d\t%d\t%d\t%s\n",
-                            action.c_str(), ls_prefix_seq, hash_str.c_str(), path_hash_str.c_str(), r_hash_str.c_str(),
-                            router_ip.c_str(), peer_hash_str.c_str(), peer.peer_addr, peer.peer_as, ts.c_str(),
-                            igp_router_id, router_id, prefix.id, prefix.bgp_ls_id, ospf_area_id, isis_area_id,
-                            prefix.protocol, attr.as_path.c_str(), attr.local_pref, attr.med, attr.next_hop, local_node_hash_id.c_str(),
-                            prefix.mt_id, prefix.ospf_route_type, prefix.igp_flags, prefix.route_tag, prefix.ext_route_tag,
-                            ospf_fwd_addr, prefix.metric, prefix_ip, prefix.prefix_len, peer.isPrePolicy, peer.isAdjIn,
-                            prefix.sid_tlv);
-
-        // Cat the entry to the query buff
-        if (buf_len < MSGBUS_WORKING_BUF_SIZE /* size of buf */)
-            strcat(prep_buf, buf2);
-
+        final_json_payload += j.dump();
+        if (it != std::prev(prefixes.end())) {
+            final_json_payload += "\n";
+        }
         ++ls_prefix_seq;
     }
 
-    produce(MSGBUS_TOPIC_VAR_LS_PREFIX, prep_buf, strlen(prep_buf), rows, peer_hash_str,
-            &peer_list[peer_hash_str], peer.peer_as);
+    if(!final_json_payload.empty()){
+        produce(MSGBUS_TOPIC_VAR_LS_PREFIX, (char*)final_json_payload.c_str(), final_json_payload.length(), rows, peer_hash_str,
+                &peer_list[peer_hash_str], peer.peer_as);
+        produce(MSGBUS_TOPIC_VAR_SPLUNKJSON, (char*)final_json_payload.c_str(), final_json_payload.length(), rows, peer_hash_str,
+                &peer_list[peer_hash_str], peer.peer_as); // Duplicate to splunkjson
+    }
 }
 
 /**

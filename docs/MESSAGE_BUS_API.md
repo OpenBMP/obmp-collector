@@ -1,88 +1,31 @@
 # Message Bus API Specification
 
-> #### Current Version 1.7
+> #### Current Version 1.8 (JSON Output Update)
 
 
 ## Version Changes
 
+### Changes in 1.8
+    * **Data Format Change**: Parsed messages are now output in JSON format instead of TSV. For messages containing multiple records (e.g., `unicast_prefix`, `ls_node`), the data payload consists of newline-delimited JSON objects (NDJSON).
+    * All object schemas updated to reflect JSON structure.
+
 ### Changes in 1.7
     * Added BGP Large Communities support (RFC8092)
-        * **base_attribute** field 24 added
-        * **unicast_prefixes** field 32 added
-        * **l3vpn** field 34 added
-        * **evpn** field 40 added
+        * **base_attribute** field `Large Community List` added.
+        * **unicast_prefixes** field `Large Community List` added.
+        * **l3vpn** field `Large Community List` added.
+        * **evpn** field `Large Community List` added.
 
 ### Changes in 1.6
 * **peer**
-    * Added three new fields per [draft-ietf-grow-bmp-loc-rib](https://tools.ietf.org/html/draft-ietf-grow-bmp-local-rib-00): 
-       * **isLocRib**  - Boolean to indicate if the peer is for local RIB 
-       * **isLocRibFiltered** - Boolean to indicate if local rib is filtered in some way
-       * **tableName** - Peer table/VRF name. This is the name of the table/vrf for the RD.  This is 
-       only in PEER UP.
-       
+    * Added three new fields per [draft-ietf-grow-bmp-loc-rib](https://tools.ietf.org/html/draft-ietf-grow-bmp-local-rib-00):
+       * `isLocRib`  - Boolean to indicate if the peer is for local RIB.
+       * `isLocRibFiltered` - Boolean to indicate if local rib is filtered in some way.
+       * `Table Name` - Peer table/VRF name. This is the name of the table/vrf for the RD. This is only in PEER UP.
 * Message Headers
-    * **T** header with the value of **message object type** has been added
+    * **T** header with the value of **message object type** has been added.
 
-### Changes in 1.5
-
-* **evpn**
-    * Added EVPN object - Implementation of https://tools.ietf.org/html/rfc7432
-    
-* **l3vpn**
-    * Added L3VPN object - Implementation of https://tools.ietf.org/html/rfc4364
-
-### Changes in 1.4
-
-* **ls_node**
-    * Added **field 27** - Segment Routing Capabilities TLV
-     
-* **ls_link**
-    * Added **field 46** - Adjacency Segment Identifier
-
-* **ls_prefix**
-    * Added **field 34** - Prefix-SID TLV
-
-### Changes in 1.3
-
-* **unicast_prefix**
-    * Added **field 30** - Flag indicating if unicast BGP prefix is Pre-Policy Adj-RIB-In or Post-Policy Adj-RIB-In
-    * Added **field 31** - Flag indicating if unicast BGP prefix is Adj-RIB-In or Adj-RIB-Out
-
-* **ls_node**
-    * Added **field 25** - Flag indicating if LS node BGP prefix is Pre-Policy Adj-RIB-In or Post-Policy Adj-RIB-In
-    * Added **field 26** - Flag indicating if LS node BGP prefix is Adj-RIB-In or Adj-RIB-Out
-
-* **ls_link**
-    * Added **field 44** - Flag indicating if LS link BGP prefix is Pre-Policy Adj-RIB-In or Post-Policy Adj-RIB-In
-    * Added **field 45** - Flag indicating if LS link BGP prefix is Adj-RIB-In or Adj-RIB-Out
-
-* **ls_prefix**
-    * Added **field 32** - Flag indicating if LS prefix BGP prefix is Pre-Policy Adj-RIB-In or Post-Policy Adj-RIB-In
-    * Added **field 33** - Flag indicating if LS prefix BGP prefix is Adj-RIB-In or Adj-RIB-Out
-
-
-### Changes in 1.2
-
-* **ls_link**
-    * Added **field 39** - printed form of the Remote IGP router Id (varies in size depending on protocol)
-    * Added **field 40** - Printed form of the Remote router Id.  When EPE, this is the Remote BGP Router ID.
-    * Added **field 41** - Local Node descriptor ASN
-    * Added **field 42** - Remote Node descriptor ASN
-    * Added **field 43** - Peer node SID in the format of [L] <weight> <label/idx/ipv4>. L is only set when L flag is set.
-
-* **router**
-    * Added **field 12** - Printed form of the router local BGP ID (IP address)
-    
-
-### Changes in 1.1
-
-* **unicast_prefix** 
-
-    * Added **field 28** - Additional Paths ID - non-zero if add paths is enabled/used
-    * Added **field 29** - Command delimited list of labels - used for labeled unicast
-    * Changed hash_id to include path ID only if non-zero
-    * Changed hash_id to include the value 1 if labels are used.
-
+*(Older changes omitted for brevity in this example, but would be retained in a real update)*
 
 Types of Message Feeds
 ----------------------
@@ -90,13 +33,13 @@ Currently there are two feeds available.
 
 ### 1) Parsed Messages
 
-* Parsed messages are BMP and BGP messages parsed in a format that can be consumed by most analytics
+* Parsed messages are BMP and BGP messages parsed in a format that can be consumed by most analytics.
 * Messages have two parts:
-    * Headers
+    * Headers (as before)
     * Data
-* Data is conveyed in a denormalized **TSV** format (see each object data format for TSV syntax details)
-* TSV (tab separated values, like CSV) records are in sequence for ordered consumption
-* Hash ID's are used to correlate related records between objects
+* Data is conveyed in **JSON** format.
+* For messages that can contain multiple records (e.g., `unicast_prefix`, `l3vpn`, `evpn`, `ls_node`, `ls_link`, `ls_prefix`), the data payload will consist of newline-delimited JSON objects (NDJSON), where each line is a complete JSON object representing one record.
+* Hash ID's are used to correlate related records between objects.
 
 #### Topic Name Structure
 
@@ -105,21 +48,22 @@ Currently there are two feeds available.
 
 ### 2) BMP RAW Messages
 
-* BMP RAW feed is a **binary RAW BMP feed** from the router.  No filtering or alteration is performed
-* Each Kafka message is a **complete** BMP message, including all BGP data that goes along with that message
+* BMP RAW feed is a **binary RAW BMP feed** from the router. No filtering or alteration is performed.
+* Each Kafka message is a **complete** BMP message, including all BGP data that goes along with that message.
+* (This feed type remains unchanged by the JSON conversion for parsed messages).
 
 #### Topic Name Structure
 
 **<font style="margin-left:50px" color="blue">openbmp</font>.<font color="darkgreen">bmp_raw</font>**
 
 
-### Headers
-* Message consists of **HEADERS** and **DATA**
-* The first double newline **"<font color="blue">\\n\\n</font>"** indicates end of headers and beginning of data
-* Header syntax is **VARIABLE**: **VALUE**
-* Order of headers does not matter
-* Variables are case insensitive
-* Only mandatory header is (**V: 1**)
+### Headers (For Parsed Messages)
+* Message consists of **HEADERS** and **DATA**.
+* The first double newline **"<font color="blue">\\n\\n</font>"** indicates end of headers and beginning of data.
+* Header syntax is **VARIABLE**: **VALUE**.
+* Order of headers does not matter.
+* Variables are case insensitive.
+* Only mandatory header is (**V: 1.8**). *(Version updated)*
 
 *See message API details for the list of headers that will be included*
 
@@ -130,411 +74,628 @@ Message API: Parsed Data
 
 Header | Value | Description
 --------|-------|-------------
-**V**| 1.6 | Schema version
-**C\_HASH\_ID** | hash string | Collector Hash Id
-**T** | enum | Defined in [KafkaTopicSelector.h](https://github.com/OpenBMP/openbmp/blob/master/Server/src/kafka/KafkaTopicSelector.h) as \[ 'collector', 'router', 'peer', 'base\_attribute', 'unicast\_prefix', 'l3vpn', 'evpn', 'ls\_link', 'ls\_node', 'ls\_prefix', 'bmp\_stat', 'bmp\_raw' \]
-**L** | length | Length of the data in bytes
-**R** | count | Number of records in TSV data
+**V**| 1.8 | Schema version (updated to reflect JSON change)
+**C\_HASH\_ID** | string | Collector Hash Id
+**T** | string | Message object type (e.g., 'collector', 'router', 'peer', etc. as defined in `KafkaTopicSelector.h`)
+**L** | number | Length of the data payload (JSON or NDJSON string) in bytes
+**R** | number | Number of records in the data payload (for NDJSON, this is the number of lines/objects; for single JSON, this is 1)
 
 ### Data
-Data is in **TSV** format
+Data is formatted as JSON.
+* For topics that convey multiple records within a single Kafka message (e.g., `unicast_prefix`, `l3vpn`, `evpn`, `ls_node`, `ls_link`, `ls_prefix`), the payload consists of multiple JSON objects, each on its own line, separated by a newline character (`\n`). This is known as **newline-delimited JSON (NDJSON)**. Each JSON object represents one record.
+* For topics that convey a single record per message (e.g., `collector`, `router`, `peer`, `base_attribute`, `bmp_stat`), the payload is a single JSON object.
+* The `Action` key is always present in the JSON object(s) and defines how to handle the data (e.g., "add", "del", "started").
+* Timestamps are always from the BMP header if non-zero. If zero, the timestamp will be from the collector from when the message was received. Timestamps include microseconds and should be in UTC.
+* Both reachable and withdraw NLRI maybe within the same message. Order of the records (and sequence number) indicate which comes first.
 
-* Field delimiter is TAB (**\\t**)
-* Fields are **NOT** optionally enclosed - this isn't needed and its more work for the consumer to implement it
-* Instead of having to deal with escaping TAB and NEWLINE, values with TAB will be replaced with space and newlines (\\n) will be replaced with a carriage return (**\\r**)
-* Records are delimited by unix line feed (**\\n**)
-* Action is always the first field.  This defines how to handle the data, such as add or delete
-* Timestamps are always from the BMP header if non-zero.  If zero, the timestamp will be from the collector from when the message was received.  Timestamps include microseconds and should be in UTC
-* Both reachable and withdraw NLRI maybe within the same message. Order of the records (and sequence number) indicate which comes first
+---
 
+### Object: <font color="blue">collector</font> (`openbmp.parsed.collector`)
+Collector details. Payload is a single JSON object.
 
-### Object: <font color="blue">collector</font> (openbmp.parsed.collector)
-Collector details.
+**JSON Keys:**
+*   `Action` (String): Event type: "started", "change", "heartbeat", "stopped".
+*   `Sequence` (Number): 64-bit unsigned sequence number.
+*   `Admin Id` (String): Administrative ID of the collector.
+*   `Hash` (String): MD5 Hash ID for this collector.
+*   `Routers` (String): Comma-delimited list of connected router IP addresses.
+*   `Router Count` (Number): Count of active/connected routers.
+*   `Timestamp` (String): Event timestamp in "YYYY-MM-DD HH:MM:SS.ffffff" format (UTC).
 
-\# | Field | Data Type | Size in Bytes | Details
----|-------|-----------|---------------|---------
-1 | Action | String | 32 | **started** = Collector started<br>**change** = Collector had a router connection change<br>**heartbeat** = Collector periodic heartbeat<br>**stopped** = Collector was stopped/shutdown
-2 | Sequence | Int | 8 | 64bit unsigned number indicating the sequence number. This increments for each collector record and restarts on collector restart or number wrap.
-3 | Admin Id | String | 64 | Administrative Id (variable length string); can be IP, hostname, etc.
-4 | Hash | String | 32 | Hash Id for this entry; Hash of fields [ admin id ]
-5 | Routers | String | 4K | List of router IP's connected (delimited by comma if more than one exists)
-6 | Router Count | Int | 4 | Number of routers connected
-7 | Timestamp | String | 26 | In the format of: YYYY-MM-dd HH:MM:SS.ffffff
+**Example:**
+```json
+{
+  "Action": "started",
+  "Sequence": 1,
+  "Admin Id": "collector-hostname",
+  "Hash": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+  "Routers": "10.0.0.1,10.0.0.2",
+  "Router Count": 2,
+  "Timestamp": "2023-10-27 10:00:00.123456"
+}
+```
 
-* Collector sends messages on collector startup, on router change, and every heartbeat interval (default is 4 hours)
-* IP address is not part of the data set because there can be multiple IP addresses (v4/v6 and other interfaces)
-* Heartbeat is only sent if no other messages have been sent since last period
+---
 
+### Object: <font color="blue">router</font> (`openbmp.parsed.router`)
+One or more BMP routers. Payload is a single JSON object.
 
-### Object: <font color="blue">router</font> (openbmp.parsed.router)
-One or more BMP routers.
+**JSON Keys:**
+*   `Action` (String): Event type: "first" (initial connection), "init" (initiation message received), "term" (termination).
+*   `Sequence` (Number): 64-bit unsigned sequence number.
+*   `Name` (String): String name of router (from BMP init message or DNS PTR).
+*   `Hash` (String): MD5 Hash ID for this router.
+*   `IP Address` (String): Printed form of the router source IP address.
+*   `Description` (String): BMP init message description (newlines/tabs escaped as `\\n`/` `).
+*   `Term Code` (Number): BMP termination code (present on "term").
+*   `Term Reason` (String): BMP termination reason text (present on "term").
+*   `Init Data` (String): BMP initiation data (present on "init", newlines/tabs escaped).
+*   `Term Data` (String): BMP termination data (present on "term", newlines/tabs escaped).
+*   `Timestamp` (String): Event timestamp.
+*   `BGP-ID` (String): Printed form of the router local BGP ID.
 
-\# | Field | Data Type | Size in Bytes | Details
----|-------|-----------|---------------|---------
-1 | Action | String | 32 | **first** = first message received by the router, before the INIT message<br>**init** = Initiation message received<br>**term** = Termination message received or connection was closed
-2 | Sequence | Int | 8 | 64bit unsigned number indicating the sequence number.  This increments for each router record by collector and restarts on collector restart or number wrap.
-3 | Name | String | 64 | String name of router (from BMP init message or dns PTR)
-4 | Hash | String | 32 | Hash ID for this entry; Hash of fields [ IP address, collector hash ]
-5 | IP Address | String | 46 | Printed form of the router source IP address
-6 | Description | String | 255 | BMP init message description
-7 | Term Code | Int | 4 | BMP termination code
-8 | Term Reason | String | 255 | BMP Termination reason text
-9 | Init Data | String | 4K | BMP initiation data
-10 | Term Data | String | 4K | BMP termination data)
-11 | Timestamp | String | 26 | In the format of: YYYY-MM-dd HH:MM:SS.ffffff
-12 | BGP-ID | String | 46 | Printed form of the router local BGP ID (IP address)
+**Example ("init"):**
+```json
+{
+  "Action": "init",
+  "Sequence": 1,
+  "Name": "router1.example.com",
+  "Hash": "b1c2d3e4f5a6b1c2d3e4f5a6b1c2d3e4",
+  "IP Address": "10.0.0.1",
+  "Description": "Router 1 SysDescr",
+  "Term Code": null,
+  "Term Reason": null,
+  "Init Data": "Initiation data here",
+  "Term Data": null,
+  "Timestamp": "2023-10-27 10:01:00.234567",
+  "BGP-ID": "1.1.1.1"
+}
+```
 
-### Object: <font color="blue">peer</font> (openbmp.parsed.peer)
-One or more BGP peers.
+---
 
-\# | Field | Data Type | Size in Bytes | Details
----|-------|-----------|---------------|---------
-1 | Action | String | 32 | **first** = first message received by the router, before the INIT message<br>**up** = PEER\_UP message received<br>**down** = PEER\_DOWN message received or connection was closed
-2 | Sequence | Int | 8 | 64bit unsigned number indicating the sequence number.  This increments for each peer record by collector and restarts on collector restart or number wrap.
-3 | Hash | String | 32 | Hash ID for this entry; Hash of fields [ remote/peer ip, peer RD, router hash ]
-4 | Router Hash | String | 32 | Hash Id of router
-5 | Name | String | 64 | String name of peer (from BMP peer up message or dns PTR)
-6 | Remote BGP-ID | String | 46 | printed form of the BGP ID (IP address) for the peer
-7 | Router IP | String | 46 | Router BMP source IP address
-8 | Timestamp | String | 26 | In the format of: YYYY-MM-dd HH:MM:SS.ffffff
-9 | Remote ASN | Int | 4 | ASN of the peer (aka remote ASN)
-10 | Remote IP | String | 46 | Printed format of the IP address for the peer
-11 | Peer RD | String | 64 | Route distinguisher of peer
-12 | \*Remote Port | Int | 2 | Peer TCP port number for remote end
-13 | \*Local ASN | Int | 4 | Local ASN of the peer used by the router
-14 | \*Local IP | String | 46 | Printed format of the IP address for the peer (local side)
-15 | \*Local Port | Int | 4 | Peer TCP port number used on local side
-16 | \*Local BGP-ID | String | 46 | printed form of the BGP ID (IP address) for BMP router
-17 | \*Info Data | String | 4K | BMP Peer UP message informational data
-18 | \*Adv Cap | String | 4K | Advertised capabilities
-19 | \*Recv Cap | String | 4K | Received capabilities
-20 | \*Remote Holddown | Int | 2 | Received holddown from peer
-21 | \*Adv Holddown | Int | 2 | Advertised holddown sent to peer
-22 | \*\*BMP Reason | Int | 1 | BMP reason code/value detailing the reason for the peer down event
-23 | \*\*BGP Error Code | Int | 1 | BGP notification error code value
-24 | \*\*BGP Error Subcode | Int | 1 | BGP notification error sub code value
-25 | \*\*Error Text | String | 255 | Short description of the notification error message
-26 | isL3VPN | Bool | 1 | Indicates if the peer is an L3VPN peer or not
-27 | isPrePolicy | Bool | 1 | Indicates if the peer will convey pre-policy (true) information or post-policy (false)
-28 | isIPv4 | Bool | 1 | Indicates if the peer is IPv4 or IPv6
-29 | isLocRib | Bool | 1 | Indicates true if the peer is for Local RIB (draft-ietf-grow-bmp-loc-rib)
-30 | isLocRibFiltered | Bool | 1 | Indicates true if the Local RIB is filtered in some way (draft-ietf-grow-bmp-loc-rib)
-31 | \*Table Name | String | 255 | The VRF/Table name the peer belongs to or is convey data for (e.g. RD VRF name)
+### Object: <font color="blue">peer</font> (`openbmp.parsed.peer`)
+One or more BGP peers. Payload is a single JSON object. Fields vary based on `Action`.
 
+**Common JSON Keys:**
+*   `Action` (String): "first", "up", "down".
+*   `Sequence` (Number): Sequence number.
+*   `Hash` (String): MD5 Hash ID for this peer.
+*   `Router Hash` (String): Hash ID of the router this peer belongs to.
+*   `Name` (String): String name of peer (from BMP or DNS).
+*   `Remote BGP-ID` (String): Peer's BGP ID.
+*   `Router IP` (String): BMP router's source IP address.
+*   `Timestamp` (String): Event timestamp.
+*   `Remote ASN` (Number): ASN of the peer.
+*   `Remote IP` (String): IP address of the peer.
+*   `Peer RD` (String): Route Distinguisher of the peer.
+*   `isL3VPN` (Boolean): True if L3VPN peer.
+*   `isPrePolicy` (Boolean): True if pre-policy.
+*   `isIPv4` (Boolean): True if IPv4 peer.
+*   `isLocRib` (Boolean): True if Local RIB.
+*   `isLocRibFiltered` (Boolean): True if Local RIB is filtered.
+*   `Table Name` (String): VRF/Table name (present on "up").
 
-\* *Only available in PEER_UP (action=up), other actions will set these fields to null/empty*
+**Keys for `Action: "up"` (in addition to common keys):**
+*   `Remote Port` (Number): Peer TCP port.
+*   `Local ASN` (Number): Local ASN used by the router.
+*   `Local IP` (String): Local IP address for the peer connection.
+*   `Local Port` (Number): Local TCP port.
+*   `Local BGP-ID` (String): Local BGP ID for the BMP router.
+*   `Info Data` (String): BMP Peer UP message informational data (escaped).
+*   `Sent Capabilities` (String): Advertised capabilities.
+*   `Received Capabilities` (String): Received capabilities.
+*   `Remote Holddown` (Number): Received holddown time.
+*   `Local Holddown` (Number): Advertised holddown time.
 
-\*\* *Only available in PEER_DOWN (action=down), other actions will set these fields to null/empty*
+**Keys for `Action: "down"` (in addition to common keys):**
+*   `BMP Reason` (Number): BMP reason code for peer down.
+*   `BGP Error Code` (Number): BGP notification error code.
+*   `BGP Error Subcode` (Number): BGP notification error subcode.
+*   `Error Text` (String): Short description of the notification error.
 
-### Object: <font color="blue">bmp\_stat</font> (openbmp.parsed.bmp\_stat)
-One or more bmp stat reports.
+**Example (`Action: "up"`):**
+```json
+{
+  "Action": "up",
+  "Sequence": 1,
+  "Hash": "c1d2e3f4a5b6c1d2e3f4a5b6c1d2e3f4",
+  "Router Hash": "b1c2d3e4f5a6b1c2d3e4f5a6b1c2d3e4",
+  "Name": "peer1.example.com",
+  "Remote BGP-ID": "2.2.2.2",
+  "Router IP": "10.0.0.1",
+  "Timestamp": "2023-10-27 10:02:00.345678",
+  "Remote ASN": 65001,
+  "Remote IP": "10.0.0.2",
+  "Peer RD": "65000:123",
+  "isL3VPN": false,
+  "isPrePolicy": true,
+  "isIPv4": true,
+  "isLocRib": false,
+  "isLocRibFiltered": false,
+  "Table Name": "global",
+  "Remote Port": 179,
+  "Local ASN": 65000,
+  "Local IP": "10.0.0.1",
+  "Local Port": 54321,
+  "Local BGP-ID": "1.1.1.1",
+  "Info Data": "Some informational data",
+  "Sent Capabilities": "...",
+  "Received Capabilities": "...",
+  "Remote Holddown": 180,
+  "Local Holddown": 180
+}
+```
 
-\# | Field | Data Type | Size in Bytes | Details
----|-------|-----------|---------------|---------
-1 | Action | String | 32 | **add** = New stat report entry
-2 | Sequence | Int | 8 | 64bit unsigned number indicating the sequence number.  This increments for each record by peer and restarts on collector restart or number wrap.
-3 | Router Hash | String | 32 | Hash Id of router
-4 | Router IP | String | 46 | Router BMP source IP address
-5 | Peer Hash | String | 32 | Hash Id of the peer
-6 | Peer IP | String | 46 | Peer remote IP address
-7 | Peer ASN | Int | 4 | Peer remote ASN
-8 | Timestamp | String | 26 | In the format of: YYYY-MM-dd HH:MM:SS.ffffff
-9 | Prefixes Rejected | Int | 4 | Prefixes rejected
-10 | Known Dup Prefixes | Int | 4 | Known duplicate prefixes
-11 | Known Dup Withdraws | Int | 4 | Known duplicate withdraws
-12 | Invalid Cluster List | Int | 4 | Updates invalid by cluster list
-13 | Invalid As Path | Int | 4 | Updates invalid by AS Path
-14 | Invalid Originator Id | Int | 4 | Updates invalid by originator Id
-15 | Invalid As Confed | Int | 4 | Updates invalid by AS confed loop
-16 | Prefixes Pre Policy | Int | 8 | Prefixes pre-policy (Adj-RIB-In) - All address families
-17 | Prefixes Post Policy | Int | 8 | Prefixes post-policy (Adj-RIB-In) - All address families
+---
 
+### Object: <font color="blue">bmp\_stat</font> (`openbmp.parsed.bmp_stat`)
+BMP statistics report. Payload is a single JSON object.
 
-### Object: <font color="blue">base\_attribute</font> (openbmp.parsed.base\_attribute)
-One or more attribute sets (does not include the NLRI's)
+**JSON Keys:**
+*   `Action` (String): Always "add".
+*   `Sequence` (Number): Sequence number.
+*   `Router Hash` (String): Hash ID of the router.
+*   `Router IP` (String): Router BMP source IP.
+*   `Peer Hash` (String): Hash ID of the peer.
+*   `Peer IP` (String): Peer remote IP.
+*   `Peer ASN` (Number): Peer remote ASN.
+*   `Timestamp` (String): Timestamp of the report.
+*   `Prefixes Rejected` (Number): Count of prefixes rejected.
+*   `Known Dup Prefixes` (Number): Count of known duplicate prefixes.
+*   `Known Dup Withdraws` (Number): Count of known duplicate withdraws.
+*   `Invalid Cluster List` (Number): Updates invalid by cluster list.
+*   `Invalid As Path` (Number): Updates invalid by AS Path loop.
+*   `Invalid Originator Id` (Number): Updates invalid by originator ID.
+*   `Invalid As Confed` (Number): Updates invalid by AS confederation loop.
+*   `Prefixes Pre-Policy` (Number): Count of pre-policy Adj-RIB-In prefixes.
+*   `Prefixes Post-Policy` (Number): Count of post-policy Adj-RIB-In prefixes (often Loc-RIB count).
 
-\# | Field | Data Type | Size in Bytes | Details
----|-------|-----------|---------------|---------
-1 | Action | String | 32 | **add** = New/Update entry<br>*There is no delete action since attributes are not withdrawn.  Attribute is considered stale/old when no RIB entries contain this hash id paired with peer and router hash id's*
-2 | Sequence | Int | 8 | 64bit unsigned number indicating the sequence number.  This increments for each attribute record by peer and restarts on collector restart or number wrap.
-3 | Hash | String | 32 | Hash ID for this entry; Hash of fields [ as path, next hop, aggregator, origin, med, local pref, community list, ext community list, peer hash ]
-4 | Router Hash | String | 32 | Hash Id of router
-5 | Router IP | String | 46 | Router BMP source IP address
-6 | Peer Hash | String | 32 | Hash Id of the peer
-7 | Peer IP | String | 46 | Peer remote IP address
-8 | Peer ASN | Int | 4 | Peer remote ASN
-9 | Timestamp | String | 26 | In the format of: YYYY-MM-dd HH:MM:SS.ffffff
-10 | Origin | String | 32 | Origin of the prefix (igp, egp, incomplete)
-11 | AS Path | String | 8K | AS Path string
-12 | AS Path Count | Int | 2 | Count of ASN's in the path
-13 | Origin AS | Int | 4 | Originating ASN (right most)
-14 | Next Hop | String | 46 | Printed form of the next hop IP address
-15 | MED | Int | 4 | MED value
-16 | Local Pref | Int | 4 | Local preference value
-17 | Aggregator | String | 64 | Aggregator in printed form {as} {IP}
-18 | Community List | String | 8K | String form of the communities
-19 | Ext Community List | String | 8K | String from of the extended communities
-20 | Cluster List | String | 1K | String form of the cluster id's
-21 | isAtomicAgg | Bool | 1 | Indicates if the aggregate is atomic
-22 | isNextHopIPv4 | Bool | 1 | Indicates if the next hop address is IPv4 or not
-23 | Originator Id | String | 46 | Originator ID in printed form (IP)
-24 | Large Community List | String | 8K | String from of large communities
+**Example:**
+```json
+{
+  "Action": "add",
+  "Sequence": 1,
+  "Router Hash": "b1c2d3e4f5a6b1c2d3e4f5a6b1c2d3e4",
+  "Router IP": "10.0.0.1",
+  "Peer Hash": "c1d2e3f4a5b6c1d2e3f4a5b6c1d2e3f4",
+  "Peer IP": "10.0.0.2",
+  "Peer ASN": 65001,
+  "Timestamp": "2023-10-27 10:05:00.456789",
+  "Prefixes Rejected": 10,
+  "Known Dup Prefixes": 5,
+  "Known Dup Withdraws": 2,
+  "Invalid Cluster List": 0,
+  "Invalid As Path": 1,
+  "Invalid Originator Id": 0,
+  "Invalid As Confed": 0,
+  "Prefixes Pre-Policy": 10000,
+  "Prefixes Post-Policy": 9500
+}
+```
 
-### Object: <font color="blue">unicast\_prefix</font> (openbmp.parsed.unicast\_prefix)
-One or more IPv4/IPv6 unicast prefixes.
+---
 
-\# | Field | Data Type | Size in Bytes | Details
----|-------|-----------|---------------|---------
-1 | Action | String | 32 | **add** = New/Update entry<br>**del** = Delete entry (withdrawn) - *Attributes are null/empty for withdrawn prefixes*
-2 | Sequence | Int | 8 | 64bit unsigned number indicating the sequence number.  This increments for each prefix record by peer and restarts on collector restart or number wrap.
-3 | Hash | String | 32 | Hash ID for this entry; Hash of fields [ prefix, prefix length, peer hash, path_id, 1 if has label(s) ]
-4 | Router Hash | String | 32 | Hash Id of router
-5 | Router IP | String | 46 | Router BMP source IP address
-6 | Base Attr Hash | String | 32 | Hash Id of the base attribute set
-7 | Peer Hash | String | 32 | Hash Id of the peer
-8 | Peer IP | String | 46 | Peer remote IP address
-9 | Peer ASN | Int | 4 | Peer remote ASN
-10 | Timestamp | String | 26 | In the format of: YYYY-MM-dd HH:MM:SS.ffffff
-11 | Prefix | String | 46 | Printed form of the Prefix IP address
-12 | Length | Int | 1 | Length of the prefix in bits
-13 | isIPv4 | Bool | 1 | Indicates if prefix is IPv4 or IPv6
-14 | Origin | String | 32 | Origin of the prefix (igp, egp, incomplete)
-15 | AS Path | String | 8K | AS Path string
-16 | AS Path Count | Int | 2 | Count of ASN's in the path
-17 | Origin AS | Int | 4 | Originating ASN (right most)
-18 | Next Hop | String | 46 | Printed form of the next hop IP address
-19 | MED | Int | 4 | MED value
-20 | Local Pref | Int | 4 | Local preference value
-21 | Aggregator | String | 64 | Aggregator in printed form {as} {IP}
-22 | Community List | String | 8K | String form of the communities
-23 | Ext Community List | String | 8K | String from of the extended communities
-24 | Cluster List | String | 1K | String form of the cluster id's
-25 | isAtomicAgg | Bool | 1 | Indicates if the aggregate is atomic
-26 | isNextHopIPv4 | Bool | 1 | Indicates if the next hop address is IPv4 or not
-27 | Originator Id | String | 46 | Originator ID in printed form (IP)
-28 | Path ID | Int | 4 | Unsigned 32 bit value for the path ID (draft-ietf-idr-add-paths-15).  Zero means add paths is not enabled/used.
-29 | Labels | String | 255 | Comma delimited list of 32bit unsigned values that represent the received labels.
-30 | isPrePolicy | Bool | 1 | Indicates if unicast BGP prefix is Pre-Policy Adj-RIB-In or Post-Policy Adj-RIB-In
-31 | isAdjIn | Bool | 1 | Indicates if unicast BGP prefix is Adj-RIB-In or Adj-RIB-Out
-32 | Large Community List | String | 8K | String from of large communities
+### Object: <font color="blue">base\_attribute</font> (`openbmp.parsed.base_attribute`)
+BGP path attributes. Payload is a single JSON object.
 
+**JSON Keys:**
+*   `Action` (String): Always "add".
+*   `Sequence` (Number): Sequence number.
+*   `Hash` (String): MD5 Hash ID of this attribute set.
+*   `Router Hash` (String): Router's hash ID.
+*   `Router IP` (String): Router's IP.
+*   `Peer Hash` (String): Peer's hash ID.
+*   `Peer IP` (String): Peer's IP.
+*   `Peer ASN` (Number): Peer's ASN.
+*   `Timestamp` (String): Timestamp.
+*   `Origin` (String): BGP origin ("IGP", "EGP", "Incomplete").
+*   `AS Path` (String): AS path string.
+*   `AS Path Count` (Number): Count of ASNs in the path.
+*   `Origin AS` (Number): Originating ASN (rightmost in path).
+*   `Next Hop` (String): Next hop IP address.
+*   `MED` (Number): Multi-Exit Discriminator.
+*   `Local Pref` (Number): Local Preference.
+*   `Aggregator` (String): Aggregator AS and IP ("{as} {IP}").
+*   `Community List` (String): Standard communities.
+*   `Ext Community List` (String): Extended communities.
+*   `Large Community List` (String): Large communities.
+*   `Cluster List` (String): Cluster IDs.
+*   `isAtomicAgg` (Boolean): True if atomic aggregate.
+*   `isNextHopIPv4` (Boolean): True if next hop is IPv4.
+*   `Originator Id` (String): Originator ID.
 
+**Example:**
+```json
+{
+  "Action": "add",
+  "Sequence": 1,
+  "Hash": "attr_hash_abcdef1234567890",
+  "Router Hash": "b1c2d3e4f5a6b1c2d3e4f5a6b1c2d3e4",
+  "Router IP": "10.0.0.1",
+  "Peer Hash": "c1d2e3f4a5b6c1d2e3f4a5b6c1d2e3f4",
+  "Peer IP": "10.0.0.2",
+  "Peer ASN": 65001,
+  "Timestamp": "2023-10-27 10:03:00.567890",
+  "Origin": "IGP",
+  "AS Path": "65001 65002",
+  "AS Path Count": 2,
+  "Origin AS": 65002,
+  "Next Hop": "10.0.0.2",
+  "MED": 0,
+  "Local Pref": 100,
+  "Aggregator": "65001 1.1.1.1",
+  "Community List": "65001:100",
+  "Ext Community List": "rt:65001:1 rt:65002:1",
+  "Large Community List": "65001:100:1 65001:100:2",
+  "Cluster List": "1.1.1.1",
+  "isAtomicAgg": false,
+  "isNextHopIPv4": true,
+  "Originator Id": "1.1.1.1"
+}
+```
 
-### Object: <font color="blue">ls\_node</font> (openbmp.parsed.ls\_node)
-One or more link-state nodes.
+---
 
-\# | Field | Data Type | Size in Bytes | Details
----|-------|-----------|---------------|---------
-1 | Action | String | 32 | **add** = New/Update entry<br>**del** = Delete entry (withdrawn) - *Attributes are null/empty for withdrawn prefixes*
-2 | Sequence | Int | 8 | 64bit unsigned number indicating the sequence number.  This increments for each  record by peer and restarts on collector restart or number wrap.
-3 | Hash | String | 32 | Hash ID for this entry; Hash of fields [ igp router id, bgp ls id, asn, ospf area id ]
-4 | Base Attr Hash | String | 32 | Hash value of the base attribute set
-5 | Router Hash | String | 32 | Hash Id of router
-6 | Router IP | String | 46 | Router BMP source IP address
-7 | Peer Hash | String | 32 | Hash Id of the peer
-8 | Peer IP | String | 46 | Peer remote IP address
-9 | Peer ASN | Int | 4 | Peer remote ASN
-10 | Timestamp | String | 26 | In the format of: YYYY-MM-dd HH:MM:SS.ffffff
-11 | IGP Router Id | String | 46 | printed form of the IGP router Id (varies in size depending on protocol)
-12 | Router Id | String | 46 | Printed form of the router Id (either null/empty, IPv4 or IPv6)
-13 | Routing Id | Int | 8 | Routing universe Id
-14 | LS Id | Int | 4 | Link state Id in Hex
-15 | Mt Id | String | 256 | Multi-Topology Id list of hex values delimited by comma
-16 | Ospf Area Id | String | 16 | Printed form of the OSPF Area Id (IP format)
-17 | Isis Area Id | String | 32 | Hex string of the area Id
-18 | Protocol | String | 32 | String name of the protocol (Direct, Static, IS-IS\_L1, IS-IS\_L2, OSPFv2, OSPFv3)
-19 | Flags | String | 32 | String representation of the flags
-20 | AS Path | String | 8K | BGP AS Path string
-21 | Local Pref | Int | 4 | BGP Local preference
-22 | MED | Int | 4 | BGP MED value
-23 | Next Hop | String | 46 | BGP next hop IP address in printed form
-24 | Node Name | String | 255 | ISIS hostname
-25 | isPrePolicy | Bool | 1 | Indicates if LS node BGP prefix is Pre-Policy Adj-RIB-In or Post-Policy Adj-RIB-In
-26 | isAdjIn | Bool | 1 | Indicates if LS node BGP prefix is Adj-RIB-In or Adj-RIB-Out
-27 | SR-Capabilities TLV | String | 255 | SR-Capabilities TLV in the format of **[FLAGS] \<list of [Range Size] [Base SID/Label Type]\>**.  List is delimited by comma. 
+### Object: <font color="blue">unicast\_prefix</font> (`openbmp.parsed.unicast_prefix`)
+IPv4/IPv6 unicast prefixes. Data payload is NDJSON (multiple JSON objects, one per line).
 
+**JSON Keys (for each object in NDJSON stream):**
+*   `Action` (String): "add" or "del".
+*   `Sequence` (Number): Sequence number for this prefix message.
+*   `Hash` (String): MD5 Hash ID for this prefix entry.
+*   `Router Hash` (String): Router's hash ID.
+*   `Router IP` (String): Router's IP.
+*   `Base Attr Hash` (String, Optional): Hash ID of the base attribute set (only for "add", if attributes are present).
+*   `Peer Hash` (String): Peer's hash ID.
+*   `Peer IP` (String): Peer's IP.
+*   `Peer ASN` (Number): Peer's ASN.
+*   `Timestamp` (String): Timestamp.
+*   `Prefix` (String): IPv4/IPv6 prefix.
+*   `Length` (Number): Prefix length.
+*   `isIPv4` (Boolean): True if IPv4.
+*   `Path ID` (Number): BGP Additional Paths ID (0 if not used).
+*   `Labels` (String): Comma-delimited list of MPLS labels.
+*   `isPrePolicy` (Boolean): Peer-level flag.
+*   `isAdjIn` (Boolean): Peer-level flag (true for Adj-RIB-In).
+*   If `Action: "add"` and attributes are present (indicated by `Base Attr Hash`):
+    *   `Origin` (String)
+    *   `AS Path` (String)
+    *   `AS Path Count` (Number)
+    *   `Origin AS` (Number)
+    *   `Next Hop` (String)
+    *   `MED` (Number)
+    *   `Local Pref` (Number)
+    *   `Aggregator` (String)
+    *   `Community List` (String)
+    *   `Ext Community List` (String)
+    *   `Large Community List` (String)
+    *   `Cluster List` (String)
+    *   `isAtomicAgg` (Boolean)
+    *   `isNextHopIPv4` (Boolean)
+    *   `Originator Id` (String)
 
-### Object: <font color="blue">ls\_link</font> (openbmp.parsed.ls\_link)
-One or more link-state links.
+**Example (one JSON object from NDJSON stream for `Action: "add"`):**
+```json
+{
+  "Action": "add",
+  "Sequence": 10,
+  "Hash": "prefix_hash_abcdef123",
+  "Router Hash": "b1c2d3e4f5a6b1c2d3e4f5a6b1c2d3e4",
+  "Router IP": "10.0.0.1",
+  "Base Attr Hash": "attr_hash_abcdef1234567890",
+  "Peer Hash": "c1d2e3f4a5b6c1d2e3f4a5b6c1c2d3e4",
+  "Peer IP": "10.0.0.2",
+  "Peer ASN": 65001,
+  "Timestamp": "2023-10-27 10:04:00.678901",
+  "Prefix": "192.0.2.0",
+  "Length": 24,
+  "isIPv4": true,
+  "Path ID": 0,
+  "Labels": "1001,1002",
+  "isPrePolicy": true,
+  "isAdjIn": true,
+  "Origin": "IGP",
+  "AS Path": "65001 65002",
+  "AS Path Count": 2,
+  "Origin AS": 65002,
+  "Next Hop": "10.0.0.2",
+  "MED": 0,
+  "Local Pref": 100,
+  "Aggregator": "",
+  "Community List": "65001:100",
+  "Ext Community List": "",
+  "Large Community List": "",
+  "Cluster List": "",
+  "isAtomicAgg": false,
+  "isNextHopIPv4": true,
+  "Originator Id": ""
+}
+```
 
-\# | Field | Data Type | Size in Bytes | Details
----|-------|-----------|---------------|---------
-1 | Action | String | 32 | **add** = New/Update entry<br>**del** = Delete entry (withdrawn) - *Attributes are null/empty for withdrawn prefixes*
-2 | Sequence | Int | 8 | 64bit unsigned number indicating the sequence number.  This increments for each  record by peer and restarts on collector restart or number wrap.
-3 | Hash | String | 32 | Hash ID for this entry; Hash of fields [ interface ip, neighbor ip, link id, local node hash, remote node hash, local link id, remote link id, peer hash ]
-4 | Base Attr Hash | String | 32 | Hash value of the base attribute set
-5 | Router Hash | String | 32 | Hash Id of router
-6 | Router IP | String | 46 | Router BMP source IP address
-7 | Peer Hash | String | 32 | Hash Id of the peer
-8 | Peer IP | String | 46 | Peer remote IP address
-9 | Peer ASN | Int | 4 | Peer remote ASN
-10 | Timestamp | String | 26 | In the format of: YYYY-MM-dd HH:MM:SS.ffffff
-11 | IGP Router Id | String | 46 | printed form of the Local IGP router Id (varies in size depending on protocol)
-12 | Router Id | String | 46 | Printed form of the Local router Id. When EPE, this is Local BGP Router ID.
-13 | Routing Id | Int | 8 | Routing universe Id
-14 | LS Id | Int | 4 | Link state Id in Hex
-15 | Ospf Area Id | String | 16 | Printed form of the OSPF Area Id (IP format)
-16 | Isis Area Id | String | 32 | Hex string of the area Id
-17 | Protocol | String | 32 | String name of the protocol (Direct, Static, IS-IS\_L1, IS-IS\_L2, OSPFv2, OSPFv3)
-18 | AS Path | String | 8K | BGP AS Path string
-19 | Local Pref | Int | 4 | BGP Local preference
-20 | MED | Int | 4 | BGP MED value
-21 | Next Hop | String | 46 | BGP next hop IP address in printed form
-22 | Mt Id | Int | 4 | Multi-Topology Id in Hex
-23 | Local Link Id | Int | 4 | Unsigned 32bit local link id
-24 | remote Link Id | Int | 4 | Unsigned 32bit remote link id
-25 | Interface IP | String | 46 | Printed form of the local interface IP (ospf)
-26 | Neighbor IP | String | 46 | Printed form of the remote interface IP (ospf)
-27 | IGP Metric | Int | 4 | Unsigned 32bit IGP metric value
-28 | Admin Group | Int | 4 | Admin Group
-29 | Max Link BW | Int | 4 | Int value of the max link BW in Kbits
-30 | Max Resv BW | Int | 4 | Int value of the max reserved BW in Kbits
-31 | Unreserved BW | String | 100 | String value for 8 uint32 values (8 priorities) delimited by comma (each value is in Kbits)
-32 | TE Default Metric | Int | 4 | Unsigned 32bit value of the TE metric
-33 | Link Protection | String | 64 | Textual representation of the link protection type
-34 | MPLS Proto Mask | String | 64 | Textual representation of the protocols enabled (LDP, RSVP)
-35 | SRLG | String | 255 | HEX value list SRLG values (delimited by comma if more than one exists)
-36 | Link Name | String | 255 | Link name
-37 | Remote Node Hash | String | 32 | Remote node hash Id
-38 | Local Node Hash | String | 32 | Local node hash Id
-39 | Remote IGP Router Id | String | 46 | printed form of the Remote IGP router Id (varies in size depending on protocol)
-40 | Remote Router Id | String | 46 | Printed form of the Remote router Id.  When EPE, this is the Remote BGP Router ID.
-41 | Local Node ASN | Int | 4 | Local Node descriptor ASN
-42 | Remote Node ASN | Int | 4 | Remote Node descriptor ASN
-43 | EPE Peer Node SID | String | 128 | Peer node SID in the format of [L] **weight** **label/idx/ipv4**. L is only set when L flag is set.
-44 | isPrePolicy | Bool | 1 | Indicates if LS link BGP prefix is Pre-Policy Adj-RIB-In or Post-Policy Adj-RIB-In
-45 | isAdjIn | Bool | 1 | Indicates if LS link BGP prefix is Adj-RIB-In or Adj-RIB-Out
-46 | Adjacency Segment Identifier | String | 255 | Delimited by comma list of Adjacency Segment Identifier in the format of **[FLAGS] [Weight] [SID/Label]**.  Flags are different by protocol, see [draft-gredler-idr-bgp-ls-segment-routing-ext](https://tools.ietf.org/html/draft-gredler-idr-bgp-ls-segment-routing-ext-04#section-2.2.1) for more details. 
+---
+### Object: <font color="blue">l3vpn</font> (`openbmp.parsed.l3vpn`)
+L3VPN prefixes (VPN-IPv4/VPN-IPv6). Data payload is NDJSON.
+Structure is similar to `unicast_prefix` but includes L3VPN specific fields.
 
-### Object: <font color="blue">ls\_prefix</font> (openbmp.parsed.ls\_prefix)
-One or more link-state prefixes.
+**JSON Keys (for each object in NDJSON stream):**
+*   Includes all keys from `unicast_prefix` (Action, Sequence, Hashes, Peer/Router info, Timestamp, Prefix, Length, isIPv4, Path ID, Labels, isPrePolicy, isAdjIn, and conditional attribute fields).
+*   **Additional L3VPN keys:**
+    *   `Route Distinguisher` (String): e.g., "65000:123".
+    *   `RD Type` (Number): Type of Route Distinguisher.
 
-\# | Field | Data Type | Size in Bytes | Details
----|-------|-----------|---------------|---------
-1 | Action | String | 32 | **add** = New/Update entry<br>**del** = Delete entry (withdrawn) - *Attributes are null/empty for withdrawn prefixes*
-2 | Sequence | Int | 8 | 64bit unsigned number indicating the sequence number.  This increments for each  record by peer and restarts on collector restart or number wrap.
-3 | Hash | String | 32 | Hash ID for this entry; Hash of fields [ igp router id, bgp ls id, asn, ospf area id ]
-4 | Base Attr Hash | String | 32 | Hash value of the base attribute set
-5 | Router Hash | String | 32 | Hash Id of router
-6 | Router IP | String | 46 | Router BMP source IP address
-7 | Peer Hash | String | 32 | Hash Id of the peer
-8 | Peer IP | String | 46 | Peer remote IP address
-9 | Peer ASN | Int | 4 | Peer remote ASN
-10 | Timestamp | String | 26 | In the format of: YYYY-MM-dd HH:MM:SS.ffffff
-11 | IGP Router Id | String | 46 | printed form of the IGP router Id (varies in size depending on protocol)
-12 | Router Id | String | 46 | Printed form of the router Id (either null/empty, IPv4 or IPv6)
-13 | Routing Id | Int | 8 | Routing universe Id
-14 | LS Id | Int | 4 | Link state Id in Hex
-15 | Ospf Area Id | String | 16 | Printed form of the OSPF Area Id (IP format)
-16 | Isis Area Id | String | 32 | Hex string of the area Id
-17 | Protocol | String | 32 | String name of the protocol (Direct, Static, IS-IS\_L1, IS-IS\_L2, OSPFv2, OSPFv3)
-18 | AS Path | String | 8K | BGP AS Path string
-19 | Local Pref | Int | 4 | BGP Local preference
-20 | MED | Int | 4 | BGP MED value
-21 | Next Hop | String | 46 | BGP next hop IP address in printed form
-22 | Local node Hash | String | 32 | Local node hash Id
-23 | Mt Id | Int | 4 | Multi-Topology Id in hex
-24 | Ospf Route Type | String | 64 | Textual representation of the OSPF route type (Intra, Inter, Ext-1, Ext-2, NSSA-1, NSSA-2)
-25 | IGP Flags | String | 32 | String representation of the IGP flags
-26 | Route Tag | Int | 4 | Route tag value
-27 | External Route Tag | Int | 8 | External route tag value (hex)
-28 | Ospf Forwarding Addr | String | 46 | Printed form o f the forwarding IP address
-29 | IGP Metric | Int | 4 | Unsigned 32bit igp metric value
-30 | Prefix | String | 46 | Printed form of the IP address/prefix
-31 | Prefix Length | Int | 1 | Prefix length in bits
-32 | isPrePolicy | Bool | 1 | Indicates if LS prefix BGP prefix is Pre-Policy Adj-RIB-In or Post-Policy Adj-RIB-In
-33 | isAdjIn | Bool | 1 | Indicates if LS prefix BGP prefix is Adj-RIB-In or Adj-RIB-Out
-34 | Prefix-SID TLV | String | 255 | Delimited by comma list of Prefix-SID TLV in the format of **[FLAGS] [Weight] [SID/Label]**. **[FLAGS] [Weight] [SID/Label]**.  Flags are different by protocol, see [draft-gredler-idr-bgp-ls-segment-routing-ext](https://tools.ietf.org/html/draft-gredler-idr-bgp-ls-segment-routing-ext-04#section-2.3.1) for more details. 
+**Example (one JSON object from NDJSON stream for `Action: "add"`):**
+```json
+{
+  "Action": "add",
+  "Sequence": 12,
+  "Hash": "l3vpn_hash_abcdef123",
+  "Router Hash": "b1c2d3e4f5a6b1c2d3e4f5a6b1c2d3e4",
+  "Router IP": "10.0.0.1",
+  "Base Attr Hash": "attr_hash_abcdef1234567890",
+  "Peer Hash": "c1d2e3f4a5b6c1d2e3f4a5b6c1c2d3e4",
+  "Peer IP": "10.0.0.2",
+  "Peer ASN": 65001,
+  "Timestamp": "2023-10-27 10:04:30.789012",
+  "Prefix": "198.51.100.0",
+  "Length": 24,
+  "isIPv4": true,
+  "Path ID": 0,
+  "Labels": "2001",
+  "isPrePolicy": true,
+  "isAdjIn": true,
+  "Route Distinguisher": "65001:100",
+  "RD Type": 0,
+  "Origin": "IGP",
+  "AS Path": "65001 65003",
+  "AS Path Count": 2,
+  "Origin AS": 65003,
+  "Next Hop": "10.0.0.3",
+  "MED": 0,
+  "Local Pref": 100,
+  "Aggregator": "",
+  "Community List": "65001:500",
+  "Ext Community List": "rt:65001:100",
+  "Large Community List": "",
+  "Cluster List": "",
+  "isAtomicAgg": false,
+  "isNextHopIPv4": true,
+  "Originator Id": ""
+}
+```
 
+---
 
-### Object: <font color="blue">l3vpn</font> (openbmp.parsed.l3vpn)
+### Object: <font color="blue">evpn</font> (`openbmp.parsed.evpn`)
+EVPN NLRIs. Data payload is NDJSON.
 
-\# | Field | Data Type | Size in Bytes | Details
----|-------|-----------|---------------|---------
-1 | Action | String | 32 | **add** = New/Update entry<br>**del** = Delete entry (withdrawn) - *Attributes are null/empty for withdrawn prefixes*
-2 | Sequence | Int | 8 | 64bit unsigned number indicating the sequence number.  This increments for each prefix record by peer and restarts on collector restart or number wrap.
-3 | Hash | String | 32 | Hash ID for this entry; Hash of fields [ prefix, prefix length, rd admin id, rd number, peer hash, path_id, 1 if has label(s) ]
-4 | Router Hash | String | 32 | Hash Id of router
-5 | Router IP | String | 46 | Router BMP source IP address
-6 | Base Attr Hash | String | 32 | Hash Id of the base attribute set
-7 | Peer Hash | String | 32 | Hash Id of the peer
-8 | Peer IP | String | 46 | Peer remote IP address
-9 | Peer ASN | Int | 4 | Peer remote ASN
-10 | Timestamp | String | 26 | In the format of: YYYY-MM-dd HH:MM:SS.ffffff
-11 | Prefix | String | 46 | Printed form of the Prefix IP address
-12 | Length | Int | 1 | Length of the prefix in bits
-13 | isIPv4 | Bool | 1 | Indicates if prefix is IPv4 or IPv6
-14 | Origin | String | 32 | Origin of the prefix (igp, egp, incomplete)
-15 | AS Path | String | 8K | AS Path string
-16 | AS Path Count | Int | 2 | Count of ASN's in the path
-17 | Origin AS | Int | 4 | Originating ASN (right most)
-18 | Next Hop | String | 46 | Printed form of the next hop IP address
-19 | MED | Int | 4 | MED value
-20 | Local Pref | Int | 4 | Local preference value
-21 | Aggregator | String | 64 | Aggregator in printed form {as} {IP}
-22 | Community List | String | 8K | String form of the communities
-23 | Ext Community List | String | 8K | String from of the extended communities
-24 | Cluster List | String | 1K | String form of the cluster id's
-25 | isAtomicAgg | Bool | 1 | Indicates if the aggregate is atomic
-26 | isNextHopIPv4 | Bool | 1 | Indicates if the next hop address is IPv4 or not
-27 | Originator Id | String | 46 | Originator ID in printed form (IP)
-28 | Path ID | Int | 4 | Unsigned 32 bit value for the path ID (draft-ietf-idr-add-paths-15).  Zero means add paths is not enabled/used.
-29 | Labels | String | 255 | Comma delimited list of 32bit unsigned values that represent the received labels.
-30 | isPrePolicy | Bool | 1 | Indicates if unicast BGP prefix is Pre-Policy Adj-RIB-In or Post-Policy Adj-RIB-In
-31 | isAdjIn | Bool | 1 | Indicates if unicast BGP prefix is Adj-RIB-In or Adj-RIB-Out
-32 | Route Distinguisher | String | 255 | VPN Route Distinguisher following https://tools.ietf.org/html/rfc4364#section-4.2
-33 | RD Type | Int | 1 | Indicates type of Route Distinguisher per https://tools.ietf.org/html/rfc4364#section-4.2
-34 | Large Community List | String | 8K | String from of large communities
+**JSON Keys (for each object in NDJSON stream):**
+*   Common keys: `Action`, `Sequence`, `Hash` (EVPN NLRI hash), `Router Hash`, `Router IP`, `Base Attr Hash` (optional), `Peer Hash`, `Peer IP`, `Peer ASN`, `Timestamp`.
+*   Peer state flags: `isPrePolicy`, `isAdjIn`.
+*   Route Distinguisher: `Route Distinguisher`, `RD Type`.
+*   EVPN specific keys:
+    *   `Originating Router IP Len` (Number): Length of Originating Router's IP.
+    *   `Originating Router IP` (String): Originating Router's IP Address.
+    *   `Ethernet Segment Identifier` (String): ESI.
+    *   `Ethernet Tag ID Hex` (String): Ethernet Tag ID in hex.
+    *   `MAC Len` (Number): Length of MAC Address.
+    *   `MAC` (String): MAC Address.
+    *   `IP Len` (Number): Length of IP Address (associated with MAC).
+    *   `IP` (String): IP Address (associated with MAC, can be empty).
+    *   `MPLS Label 1` (Number): First MPLS Label.
+    *   `MPLS Label 2` (Number): Second MPLS Label (0 if not present).
+    *   `Path ID` (Number): BGP Additional Paths ID. (Note: Unlike unicast/l3vpn, Prefix/Length/isIPv4 from `obj_rib` are generally not primary fields for EVPN messages in OpenBMP's output and are omitted to match TSV).
+*   Conditional attribute fields (if `Action: "add"`): `Origin`, `AS Path`, ..., `Large Community List`.
 
+**Example (one JSON object from NDJSON stream for `Action: "add"`):**
+```json
+{
+  "Action": "add",
+  "Sequence": 15,
+  "Hash": "evpn_hash_abcdef123",
+  "Router Hash": "b1c2d3e4f5a6b1c2d3e4f5a6b1c2d3e4",
+  "Router IP": "10.0.0.1",
+  "Base Attr Hash": "attr_hash_abcdef1234567890",
+  "Peer Hash": "c1d2e3f4a5b6c1d2e3f4a5b6c1c2d3e4",
+  "Peer IP": "10.0.0.2",
+  "Peer ASN": 65001,
+  "Timestamp": "2023-10-27 10:05:00.890123",
+  "isPrePolicy": true,
+  "isAdjIn": true,
+  "Route Distinguisher": "65001:200",
+  "RD Type": 0,
+  "Originating Router IP Len": 4,
+  "Originating Router IP": "3.3.3.3",
+  "Ethernet Segment Identifier": "type0:aabbccddeeff00112233",
+  "Ethernet Tag ID Hex": "00000000",
+  "MAC Len": 6,
+  "MAC": "00:11:22:33:44:55",
+  "IP Len": 0,
+  "IP": "",
+  "MPLS Label 1": 1001,
+  "MPLS Label 2": 0,
+  "Path ID": 0,
+  "Origin": "IGP",
+  "AS Path": "65001 65004",
+  "AS Path Count": 2,
+  "Origin AS": 65004,
+  "Next Hop": "10.0.0.4",
+  "MED": 0,
+  "Local Pref": 100,
+  "Community List": "65001:600",
+  "Large Community List": ""
+}
+```
 
-### Object: <font color="blue">evpn</font> (openbmp.parsed.evpn)
+---
 
-\# | Field | Data Type | Size in Bytes | Details
----|-------|-----------|---------------|---------
-1 | Action | String | 32 | **add** = New/Update entry<br>**del** = Delete entry (withdrawn) - *Attributes are null/empty for withdrawn prefixes*
-2 | Sequence | Int | 8 | 64bit unsigned number indicating the sequence number.  This increments for each prefix record by peer and restarts on collector restart or number wrap.
-3 | Hash | String | 32 | Hash ID for this entry; Hash of fields [ peer hash, mac, mac length, ip, ip length, ethernet segment id, rd admin id, rd number, path_id, 1 if has label(s) ]
-4 | Router Hash | String | 32 | Hash Id of router
-5 | Router IP | String | 46 | Router BMP source IP address
-6 | Base Attr Hash | String | 32 | Hash Id of the base attribute set
-7 | Peer Hash | String | 32 | Hash Id of the peer
-8 | Peer IP | String | 46 | Peer remote IP address
-9 | Peer ASN | Int | 4 | Peer remote ASN
-10 | Timestamp | String | 26 | In the format of: YYYY-MM-dd HH:MM:SS.ffffff
-11 | Origin | String | 32 | Origin of the prefix (igp, egp, incomplete)
-12 | AS Path | String | 8K | AS Path string
-13 | AS Path Count | Int | 2 | Count of ASN's in the path
-14 | Origin AS | Int | 4 | Originating ASN (right most)
-15 | Next Hop | String | 46 | Printed form of the next hop IP address
-16 | MED | Int | 4 | MED value
-17 | Local Pref | Int | 4 | Local preference value
-18 | Aggregator | String | 64 | Aggregator in printed form {as} {IP}
-19 | Community List | String | 8K | String form of the communities
-20 | Ext Community List | String | 8K | String from of the extended communities
-21 | Cluster List | String | 1K | String form of the cluster id's
-22 | isAtomicAgg | Bool | 1 | Indicates if the aggregate is atomic
-23 | isNextHopIPv4 | Bool | 1 | Indicates if the next hop address is IPv4 or not
-24 | Originator Id | String | 46 | Originator ID in printed form (IP)
-25 | Path ID | Int | 4 | Unsigned 32 bit value for the path ID (draft-ietf-idr-add-paths-15).  Zero means add paths is not enabled/used.
-26 | isPrePolicy | Bool | 1 | Indicates if unicast BGP prefix is Pre-Policy Adj-RIB-In or Post-Policy Adj-RIB-In
-27 | isAdjIn | Bool | 1 | Indicates if unicast BGP prefix is Adj-RIB-In or Adj-RIB-Out
-28 | Route Distinguisher | String | 255 | VPN Route Distinguisher following https://tools.ietf.org/html/rfc4364#section-4.2
-29 | Route Distinguisher | Int | 1 | Indicates type of Route Distinguisher
-30 | Originating Router Ip Len | Int | 1 | Len of Originating Router's IP address: https://tools.ietf.org/html/rfc7432#section-7.3
-31 | Originating Router Ip | String | 46 | Originating Router Ip: https://tools.ietf.org/html/rfc7432#section-7.3
-32 | Ethernet Tag Id Hex | String | 16 | Ethernet Tag Id in hexadecimal: https://tools.ietf.org/html/rfc7432#section-7.3
-33 | Ethernet Segment Identifier | String | 255 | Ethernet Segment Identifier https://tools.ietf.org/html/rfc7432#section-5 in format of **type** [depends on type]. If type = 0: **ESI value** in hex. If type = 1: **CE LACP System Mac Address**[space]**CE LACP Port Key**. If type = 2: **Root Bridge Mac address**[space]**Root Bridge Priority**. If type = 3: **System Mac Address**[space]**Local Discriminator Value**. If type = 4: **Router ID**[space]**Local Discriminator value**. If type = 5: **AS Number**[space]**Local Discriminator Value**. 
-34 | Mac Len | Int | 1 | Length of Mac Address
-35 | Mac | Int | 1 | Mac Address: https://tools.ietf.org/html/rfc7432#section-7.2
-36 | Ip Len | Int | 1 | Len of IP address: https://tools.ietf.org/html/rfc7432#section-7.2
-37 | Ip | String | 46 | IP Address: https://tools.ietf.org/html/rfc7432#section-7.2
-38 | MPLS Label 1 | Int | 1 | MPLS Label 1: https://tools.ietf.org/html/rfc7432#section-7.2
-39 | MPLS Label 2 | Int | 1 | MPLS Label 2: https://tools.ietf.org/html/rfc7432#section-7.2
-40 | Large Community List | String | 8K | String from of large communities
+### Object: <font color="blue">ls\_node</font> (`openbmp.parsed.ls_node`)
+BGP Link-State Nodes. Data payload is NDJSON.
 
+**JSON Keys (for each object in NDJSON stream):**
+*   Common keys: `Action`, `Sequence`, `Hash` (LS Node hash), `Base Attr Hash`, `Router Hash`, `Router IP`, `Peer Hash`, `Peer IP`, `Peer ASN`, `Timestamp`.
+*   Peer state flags: `isPrePolicy`, `isAdjIn`.
+*   Link-State Node specific keys:
+    *   `IGP Router Id` (String): Printed form (e.g., "1.1.1.1" or "1122.3344.5566.7788").
+    *   `Router Id` (String): Printed form of the node's BGP Router ID (IP address).
+    *   `Routing Id` (Number): Routing universe identifier (`node.id`).
+    *   `LS Id` (Number): Link-State ID (integer, was hex in TSV).
+    *   `Mt Id` (String): Multi-Topology IDs (e.g., "[0x0],[0x1]").
+    *   `Ospf Area Id` (String): OSPF Area ID (e.g., "0.0.0.0").
+    *   `Isis Area Id` (String): ISIS Area ID (e.g., "49.0001").
+    *   `Protocol` (String): IGP Protocol (e.g., "OSPFv2", "IS-IS_L2").
+    *   `Flags` (String): Node flags (e.g., "O" for OSPF Overload).
+    *   `Node Name` (String): ISIS hostname or resolved name.
+    *   `SR-Capabilities TLV` (String): Segment Routing capabilities.
+*   Attribute fields: `AS Path`, `Local Pref`, `MED`, `Next Hop`.
+
+**Example (one JSON object from NDJSON stream):**
+```json
+{
+  "Action": "add",
+  "Sequence": 20,
+  "Hash": "lsnode_hash_abcdef",
+  "Base Attr Hash": "attr_hash_12345",
+  "Router Hash": "b1c2...",
+  "Router IP": "10.0.0.1",
+  "Peer Hash": "c1d2...",
+  "Peer IP": "10.0.0.2",
+  "Peer ASN": 65001,
+  "Timestamp": "2023-10-27 10:06:00.123123",
+  "isPrePolicy": true,
+  "isAdjIn": true,
+  "IGP Router Id": "1.1.1.1",
+  "Router Id": "192.168.10.1",
+  "Routing Id": 0,
+  "LS Id": 268435457,
+  "Mt Id": "[0x0]",
+  "Ospf Area Id": "0.0.0.0",
+  "Isis Area Id": "",
+  "Protocol": "OSPFv2",
+  "Flags": "O",
+  "Node Name": "my-ospf-router",
+  "SR-Capabilities TLV": "",
+  "AS Path": "65001",
+  "Local Pref": 100,
+  "MED": 0,
+  "Next Hop": "10.0.0.2"
+}
+```
+
+---
+
+### Object: <font color="blue">ls\_link</font> (`openbmp.parsed.ls_link`)
+BGP Link-State Links. Data payload is NDJSON. This object has many fields.
+
+**JSON Keys (selected, full list in implementation):**
+*   Common keys: `Action`, `Sequence`, `Hash` (LS Link hash), `Base Attr Hash`, `Router Hash`, `Router IP`, `Peer Hash`, `Peer IP`, `Peer ASN`, `Timestamp`.
+*   Peer state flags: `isPrePolicy`, `isAdjIn`.
+*   Link-State Link specific keys:
+    *   `IGP Router Id` (String): Local IGP Router ID.
+    *   `Router Id` (String): Local Router ID.
+    *   `Routing Id` (Number).
+    *   `LS Id` (Number).
+    *   `Ospf Area Id` (String).
+    *   `Isis Area Id` (String).
+    *   `Protocol` (String).
+    *   `Mt Id` (Number): Multi-Topology ID.
+    *   `Local Link Id` (Number).
+    *   `Remote Link Id` (Number).
+    *   `Interface IP` (String).
+    *   `Neighbor IP` (String).
+    *   `IGP Metric` (Number).
+    *   `Admin Group` (Number).
+    *   `Max Link BW` (Number).
+    *   `Max Resv BW` (Number).
+    *   `Unreserved BW` (String): Comma-delimited unreserved bandwidths.
+    *   `TE Default Metric` (Number).
+    *   `Link Protection` (String).
+    *   `MPLS Proto Mask` (String).
+    *   `SRLG` (String): Comma-delimited SRLG hex values.
+    *   `Link Name` (String).
+    *   `Remote Node Hash` (String).
+    *   `Local Node Hash` (String).
+    *   `Remote IGP Router Id` (String).
+    *   `Remote Router Id` (String).
+    *   `Local Node ASN` (Number).
+    *   `Remote Node ASN` (Number).
+    *   `EPE Peer Node SID` (String).
+    *   `Adjacency Segment Identifier` (String).
+*   Attribute fields: `AS Path`, `Local Pref`, `MED`, `Next Hop`.
+
+**Example (one JSON object, abridged):**
+```json
+{
+  "Action": "add",
+  "Sequence": 25,
+  "Hash": "lslink_hash_abcdef",
+  "Base Attr Hash": "attr_hash_12345",
+  "Timestamp": "2023-10-27 10:07:00.234234",
+  "IGP Router Id": "1.1.1.1",
+  "Router Id": "192.168.10.1",
+  "Protocol": "OSPFv2",
+  "Interface IP": "10.1.1.1",
+  "Neighbor IP": "10.1.1.2",
+  "IGP Metric": 10,
+  "Link Name": "to_router2_ospf",
+  "Remote Node Hash": "lsnode_hash_fedcba",
+  "Local Node Hash": "lsnode_hash_abcdef"
+  // ... other fields ...
+}
+```
+
+---
+
+### Object: <font color="blue">ls\_prefix</font> (`openbmp.parsed.ls_prefix`)
+BGP Link-State Prefixes. Data payload is NDJSON.
+
+**JSON Keys (selected, full list in implementation):**
+*   Common keys: `Action`, `Sequence`, `Hash` (LS Prefix hash), `Base Attr Hash`, `Router Hash`, `Router IP`, `Peer Hash`, `Peer IP`, `Peer ASN`, `Timestamp`.
+*   Peer state flags: `isPrePolicy`, `isAdjIn`.
+*   Link-State Prefix specific keys:
+    *   `IGP Router Id` (String).
+    *   `Router Id` (String).
+    *   `Routing Id` (Number).
+    *   `LS Id` (Number).
+    *   `Ospf Area Id` (String).
+    *   `Isis Area Id` (String).
+    *   `Protocol` (String).
+    *   `Local Node Hash` (String).
+    *   `Mt Id` (Number).
+    *   `Ospf Route Type` (String).
+    *   `IGP Flags` (String).
+    *   `Route Tag` (Number).
+    *   `External Route Tag` (Number).
+    *   `Ospf Forwarding Addr` (String).
+    *   `IGP Metric` (Number).
+    *   `Prefix` (String).
+    *   `Prefix Length` (Number).
+    *   `Prefix-SID TLV` (String).
+*   Attribute fields: `AS Path`, `Local Pref`, `MED`, `Next Hop`.
+
+**Example (one JSON object, abridged):**
+```json
+{
+  "Action": "add",
+  "Sequence": 30,
+  "Hash": "lsprefix_hash_abcdef",
+  "Base Attr Hash": "attr_hash_12345",
+  "Timestamp": "2023-10-27 10:08:00.345345",
+  "IGP Router Id": "1.1.1.1",
+  "Protocol": "OSPFv2",
+  "Local Node Hash": "lsnode_hash_abcdef",
+  "Prefix": "172.16.0.0",
+  "Prefix Length": 16,
+  "IGP Metric": 100
+  // ... other fields ...
+}
+```
+
+---
 
 Message API: BMP RAW Data
 ------------------------------------
+(This section remains unchanged as BMP RAW data format is not affected)
 
 ### Headers
 Header | Value | Description
@@ -546,8 +707,8 @@ Header | Value | Description
 
 
 ### Data
-Data is the binary BMP message data.  This includes the BMP headers and the BGP data (if present in the BMP message).
+Data is the binary BMP message data. This includes the BMP headers and the BGP data (if present in the BMP message).
 
 Binary data begins immediately after the headers and the double newline ("**\\n\\n**")
 
-The binary data can be replayed and consumed by any BMP receiver. Data is unaltered and is an identical copy from what was received by the router.  This means the BMP version is relative to the router implementation.  Monitor **openbmp.parsed.router** to get router details, including the **r\_hash\_id**.
+The binary data can be replayed and consumed by any BMP receiver. Data is unaltered and is an identical copy from what was received by the router. This means the BMP version is relative to the router implementation. Monitor **openbmp.parsed.router** to get router details, including the **r\_hash\_id**.

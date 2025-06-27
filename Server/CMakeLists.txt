@@ -1,3 +1,17 @@
+# Include FetchContent module for managing external dependencies
+include(FetchContent)
+
+# Declare nlohmann_json dependency
+FetchContent_Declare(
+  nlohmann_json
+  GIT_REPOSITORY https://github.com/nlohmann/json.git
+  GIT_TAG v3.11.3 # Using a known stable version
+)
+
+# Make nlohmann_json available
+# This will download the source and add it to the build
+FetchContent_MakeAvailable(nlohmann_json)
+
 # find openssl
 find_package( OpenSSL 1)
 if (OPENSSL_FOUND)
@@ -159,7 +173,7 @@ set (LIBS pthread ${LIBYAML_CPP_LIBRARY} ${LIBRDKAFKA_CPP_LIBRARY} ${LIBRDKAFKA_
 add_executable (openbmpd ${SRC_FILES})
 
 # Link the binary
-target_link_libraries (openbmpd ${LIBS})
+target_link_libraries (openbmpd ${LIBS} nlohmann_json::nlohmann_json)
 
 if (LIBRT_LIBRARY)
     target_link_libraries(openbmpd ${LIBRT_LIBRARY})
