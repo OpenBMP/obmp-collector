@@ -1,9 +1,16 @@
 # Message Bus API Specification
 
-> #### Current Version 1.7
+> #### Current Version 1.8
 
 
 ## Version Changes
+
+### Changes in 1.8
+    * Added EVPN route type 5 (IP Prefix) support (RFC 9136)
+        * **evpn** field 40 (Large Community List) is now emitted, matching this spec
+        * **evpn** field 41 added - EVPN route type
+        * **evpn** field 42 added - Gateway IP address (type 5)
+        * **evpn** hash includes route type and ethernet tag id for type 5 routes
 
 ### Changes in 1.7
     * Added BGP Large Communities support (RFC8092)
@@ -531,6 +538,10 @@ One or more link-state prefixes.
 38 | MPLS Label 1 | Int | 1 | MPLS Label 1: https://tools.ietf.org/html/rfc7432#section-7.2
 39 | MPLS Label 2 | Int | 1 | MPLS Label 2: https://tools.ietf.org/html/rfc7432#section-7.2
 40 | Large Community List | String | 8K | String from of large communities
+41 | Route Type | Int | 1 | EVPN route type: 1 = Ethernet Auto-Discovery, 2 = MAC/IP Advertisement, 3 = Inclusive Multicast Ethernet Tag, 4 = Ethernet Segment, 5 = IP Prefix (https://tools.ietf.org/html/rfc9136)
+42 | Gateway IP | String | 46 | Gateway IP address for route type 5: https://tools.ietf.org/html/rfc9136#section-3.1
+
+For route type 5 (IP Prefix), the IP prefix and its length are in fields **37** (Ip) and **36** (Ip Len), the label (or VNI) is in field **38** (MPLS Label 1), and Mac/Mac Len are empty/zero.
 
 
 Message API: BMP RAW Data
