@@ -21,6 +21,7 @@ namespace bgp_msg {
             EVPN_ROUTE_TYPE_MAC_IP_ADVERTISMENT,
             EVPN_ROUTE_TYPE_INCLUSIVE_MULTICAST_ETHERNET_TAG,
             EVPN_ROUTE_TYPE_ETHERNET_SEGMENT_ROUTE,
+            EVPN_ROUTE_TYPE_IP_PREFIX,                  ///< RFC 9136
         };
 
         /**

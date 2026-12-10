@@ -588,6 +588,8 @@ void parseBGP::UpdateDBeVPN(bool remove, std::list<bgp::evpn_tuple> &nlris,
         rib_entry.rd_assigned_number = tuple.rd_assigned_number;
         rib_entry.rd_administrator_subfield = tuple.rd_administrator_subfield;
 
+        rib_entry.route_type = tuple.route_type;
+        strcpy(rib_entry.gw_ip, tuple.gw_ip.c_str());
         strcpy(rib_entry.ethernet_tag_id_hex, tuple.ethernet_tag_id_hex.c_str());
         rib_entry.mpls_label_1 = tuple.mpls_label_1;
         rib_entry.mac_len = tuple.mac_len;

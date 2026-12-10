@@ -252,6 +252,7 @@ public:
 
     /// Rib extended with evpn specific fields
     struct obj_evpn: obj_rib, obj_route_distinguisher {
+        uint8_t     route_type;             ///< EVPN route type (1-5)
         uint8_t     originating_router_ip_len;
         char        originating_router_ip[46];
         char        ethernet_segment_identifier[255];
@@ -262,6 +263,7 @@ public:
         char        ip[46];
         int         mpls_label_1;
         int         mpls_label_2;
+        char        gw_ip[46];              ///< Type-5 gateway IP address (RFC 9136)
     };
 
     /// Unicast prefix action codes

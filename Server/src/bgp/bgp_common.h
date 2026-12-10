@@ -147,6 +147,7 @@ namespace bgp {
     * Struct is used for evpn
     */
     struct evpn_tuple: prefix_tuple, rd_tuple {
+        uint8_t         route_type;                 ///< EVPN route type (1-5)
         std::string     ethernet_segment_identifier;
         std::string     ethernet_tag_id_hex;
         uint8_t         mac_len;
@@ -157,6 +158,7 @@ namespace bgp {
         int             mpls_label_2;
         uint8_t         originating_router_ip_len;
         std::string     originating_router_ip;
+        std::string     gw_ip;                      ///< Type-5 gateway IP address (RFC 9136)
     };
 
     /*********************************************************************//**

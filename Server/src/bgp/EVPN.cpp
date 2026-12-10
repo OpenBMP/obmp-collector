@@ -267,17 +267,32 @@ namespace bgp_msg {
             tuple.mpls_label_2 = 0;
             tuple.mac_len = 0;
             tuple.ip_len = 0;
+            tuple.route_type = 0;
 
 
             // TODO: Keep an eye on this, as we might need to support add-paths for evpn
             tuple.path_id = 0;
             tuple.originating_router_ip_len = 0;
 
+            u_char *nlri_start = data_pointer;
+            int nlri_offset = data_read;
+
             uint8_t route_type = *data_pointer;
             data_pointer++;
 
             int len = *data_pointer;
             data_pointer++;
+
+            int nlri_len = len;     // length of route type specific field (excludes type and len octets)
+
+            if (nlri_offset + 2 + nlri_len > data_len) {
+                LOG_NOTICE("%s: EVPN NLRI route type %d length %d exceeds remaining data (%d of %d), stopping",
+                           peer_addr.c_str(), route_type, nlri_len, nlri_offset, data_len);
+                break;
+            }
+
+            tuple.route_type = route_type;
+            bool skip_nlri = false;     // Set when the NLRI should not be emitted
 
             parseRouteDistinguisher(
                     data_pointer,
@@ -489,12 +504,95 @@ namespace bgp_msg {
 
                     break;
                 }
+                case EVPN_ROUTE_TYPE_IP_PREFIX: {
+                    /*
+                     * RFC 9136 Section 3.1 - IP Prefix route
+                     *      RD (8), ESI (10), Ethernet Tag ID (4), IP Prefix Length (1),
+                     *      IP Prefix (4 or 16), GW IP Address (4 or 16), MPLS Label (3)
+                     *
+                     * Address family is determined by the NLRI length: 34 for IPv4, 58 for IPv6.
+                     */
+                    if (nlri_len != 34 and nlri_len != 58) {
+                        LOG_NOTICE("%s: EVPN IP prefix route has invalid length %d, skipping",
+                                   peer_addr.c_str(), nlri_len);
+                        skip_nlri = true;
+                        break;
+                    }
+
+                    bool is_ipv4 = (nlri_len == 34);
+                    addr_bytes = is_ipv4 ? 4 : 16;
+
+                    // Ethernet Segment Identifier (10 bytes)
+                    parseEthernetSegmentIdentifier(data_pointer, &tuple.ethernet_segment_identifier);
+                    data_pointer += 10;
+
+                    // Ethernet Tag ID (4 bytes)
+                    std::stringstream ethernet_tag_id_stream;
+                    for (int i = 0; i < 4; i++) {
+                        ethernet_tag_id_stream << std::hex << setfill('0') << setw(2) << (int) data_pointer[i];
+                    }
+                    tuple.ethernet_tag_id_hex = ethernet_tag_id_stream.str();
+                    data_pointer += 4;
+
+                    // IP Prefix Length (1 byte)
+                    tuple.ip_len = *data_pointer;
+                    data_pointer++;
+
+                    if (tuple.ip_len > (is_ipv4 ? 32 : 128)) {
+                        LOG_NOTICE("%s: EVPN IP prefix route has invalid prefix length %d, skipping",
+                                   peer_addr.c_str(), tuple.ip_len);
+                        skip_nlri = true;
+                        break;
+                    }
+
+                    tuple.isIPv4 = is_ipv4;
+                    tuple.type = is_ipv4 ? bgp::PREFIX_UNICAST_V4 : bgp::PREFIX_UNICAST_V6;
+                    tuple.len = tuple.ip_len;
+
+                    // IP Prefix (4 or 16 bytes)
+                    bzero(ip_binary, 16);
+                    memcpy(ip_binary, data_pointer, addr_bytes);
+                    memcpy(tuple.prefix_bin, ip_binary, 16);
+                    inet_ntop(is_ipv4 ? AF_INET : AF_INET6, ip_binary, ip_char, sizeof(ip_char));
+                    tuple.ip = ip_char;
+                    tuple.prefix = ip_char;
+                    data_pointer += addr_bytes;
+
+                    // GW IP Address (4 or 16 bytes)
+                    bzero(ip_binary, 16);
+                    memcpy(ip_binary, data_pointer, addr_bytes);
+                    inet_ntop(is_ipv4 ? AF_INET : AF_INET6, ip_binary, ip_char, sizeof(ip_char));
+                    tuple.gw_ip = ip_char;
+                    data_pointer += addr_bytes;
+
+                    // MPLS Label (3 bytes) - may carry a VNI for VXLAN encapsulation (RFC 8365)
+                    memcpy(&tuple.mpls_label_1, data_pointer, 3);
+                    bgp::SWAP_BYTES(&tuple.mpls_label_1);
+                    tuple.mpls_label_1 >>= 8;
+                    data_pointer += 3;
+
+                    SELF_DEBUG("%s: evpn type-5 prefix %s/%d gw %s label %d", peer_addr.c_str(),
+                               tuple.ip.c_str(), tuple.ip_len, tuple.gw_ip.c_str(), tuple.mpls_label_1);
+                    break;
+                }
                 default: {
                     LOG_INFO("%s: EVPN ROUTE TYPE %d is not implemented yet, skipping",
                              peer_addr.c_str(), route_type);
+                    skip_nlri = true;
                     break;
                 }
             }
+
+            /*
+             * Always advance to the next NLRI based on the encoded length, so a partially parsed or
+             *      unsupported route type does not misalign the parsing of the following NLRIs.
+             */
+            data_pointer = nlri_start + 2 + nlri_len;
+            data_read = nlri_offset + 2 + nlri_len;
+            len = 0;
+
+            if (skip_nlri)
+                continue;
 
             if (isUnreach)
                 parsed_data->evpn_withdrawn.push_back(tuple);
